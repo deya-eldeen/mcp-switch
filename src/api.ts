@@ -1,0 +1,27 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export const api = {
+  listServers: (query?: string) => invoke<import("./types").Server[]>("list_servers", { query }),
+  saveServer: (server: import("./types").Server) => invoke<import("./types").Server>("save_server", { server }),
+  deleteServer: (id: string) => invoke<boolean>("delete_server", { id }),
+  setEnabled: (id: string, enabled: boolean) => invoke<void>("set_server_enabled", { id, enabled }),
+  listClients: (workspace?: string) => invoke<import("./types").ClientInfo[]>("list_clients", { workspace }),
+  preview: (serverId: string, targets: import("./types").ClientTarget[]) => invoke<import("./types").ConfigPreview[]>("preview_changes", { serverId, targets }),
+  apply: (serverId: string, previews: import("./types").ConfigPreview[]) => invoke<import("./types").ApplyResult[]>("apply_changes", { serverId, previews }),
+  test: (serverId: string, timeoutSeconds = 15) => invoke<import("./types").ConnectionReport>("test_connection", { serverId, timeoutSeconds }),
+  callTool: (serverId: string, toolName: string, args: unknown) => invoke<{ content: unknown; isError: boolean }>("call_tool", { serverId, toolName, arguments: args }),
+  backups: () => invoke<import("./types").Backup[]>("list_backups"),
+  rollback: (backupId: string) => invoke<string>("rollback", { backupId }),
+  drift: (serverId: string, clientId: string) => invoke<{ clientId: string; path: string; drifted: boolean; configured: boolean; externalEntry?: unknown }>("drift_status", { serverId, clientId }),
+  importExternal: (serverId: string, target: import("./types").ClientTarget) => invoke<import("./types").Server>("import_external", { serverId, target }),
+  saveAdapter: (adapter: import("./types").CustomAdapter) => invoke<void>("save_custom_adapter", { adapter }),
+  registry: (query: string, baseUrl?: string) => invoke<import("./types").RegistryEntry[]>("registry_search", { query, baseUrl }),
+  createGatewayClient: (input: { name: string; allowedTools: string[] }) => invoke<{ client: import("./types").GatewayClient; token: string }>("create_gateway_client", { input }),
+  gatewayClients: () => invoke<import("./types").GatewayClient[]>("list_gateway_clients"),
+  startGateway: (port: number, serverIds: string[], clientIds: string[]) => invoke<import("./types").GatewayStatus>("start_gateway", { port, serverIds, clientIds }),
+  stopGateway: () => invoke<void>("stop_gateway"),
+  gatewayStatus: () => invoke<import("./types").GatewayStatus>("gateway_status"),
+  ollamaModels: (endpoint: string) => invoke<string[]>("ollama_models", { endpoint }),
+  ollamaPropose: (endpoint: string, model: string, prompt: string, serverId: string, toolNames: string[]) => invoke<import("./types").ProposedCall>("ollama_propose", { endpoint, model, prompt, serverId, toolNames }),
+  ollamaFollowUp: (endpoint: string, proposal: import("./types").ProposedCall, prompt: string, result: unknown) => invoke<string>("ollama_follow_up", { endpoint, proposal, prompt, result }),
+};
