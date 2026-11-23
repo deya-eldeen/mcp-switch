@@ -56,7 +56,7 @@ impl KeyringSecrets {
 
 impl Default for KeyringSecrets {
     fn default() -> Self {
-        Self::new("dev.mcploom.desktop")
+        Self::new("dev.mcpswitch.desktop")
     }
 }
 

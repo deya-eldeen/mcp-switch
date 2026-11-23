@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { Server } from "./types";
+import Switch from "./Switch";
 import Servers from "./Servers";
 import Clients from "./Clients";
 import Gateway from "./Gateway";
 
-type Page = "servers" | "clients" | "gateway";
+type Page = "switch" | "servers" | "clients" | "gateway";
 
 export default function App() {
-  const [page, setPage] = useState<Page>("servers");
+  const queryParamPage = new URLSearchParams(window.location.search).get("page") as Page | null;
+  const [page, setPage] = useState<Page>(
+    queryParamPage && ["switch", "servers", "clients", "gateway"].includes(queryParamPage)
+      ? queryParamPage
+      : "switch"
+  );
   const [servers, setServers] = useState<Server[]>([]);
   const [error, setError] = useState("");
   const reload = useCallback(async (query?: string) => {
@@ -19,9 +25,9 @@ export default function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">L</span><div><strong>MCP Loom</strong><small>Local control plane</small></div></div>
+      <div className="brand"><span className="brand-mark">S</span><div><strong>MCP Switch</strong><small>Local control plane</small></div></div>
       <nav>
-        {(["servers", "clients", "gateway"] as Page[]).map(item => <button key={item} className={page === item ? "nav-item active" : "nav-item"} onClick={() => setPage(item)}>
+        {(["switch", "servers", "clients", "gateway"] as Page[]).map(item => <button key={item} className={page === item ? "nav-item active" : "nav-item"} onClick={() => setPage(item)}>
           <span className="nav-dot" />{item[0].toUpperCase() + item.slice(1)}
         </button>)}
       </nav>
@@ -29,6 +35,7 @@ export default function App() {
     </aside>
     <main className="main">
       {error && <div className="toast error" onClick={() => setError("")}>{error}</div>}
+      {page === "switch" && <Switch servers={servers} reload={reload} onError={setError} />}
       {page === "servers" && <Servers servers={servers} reload={reload} onError={setError} />}
       {page === "clients" && <Clients servers={servers} onError={setError} />}
       {page === "gateway" && <Gateway servers={servers} onError={setError} />}

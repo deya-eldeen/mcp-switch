@@ -45,13 +45,13 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
-          security create-keychain -p loom-build loom-build.keychain
-          security default-keychain -s loom-build.keychain
-          security unlock-keychain -p loom-build loom-build.keychain
-          security set-keychain-settings -t 3600 -u loom-build.keychain
+          security create-keychain -p switch-build switch-build.keychain
+          security default-keychain -s switch-build.keychain
+          security unlock-keychain -p switch-build switch-build.keychain
+          security set-keychain-settings -t 3600 -u switch-build.keychain
           printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > signing.p12
-          security import signing.p12 -k loom-build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k loom-build loom-build.keychain
+          security import signing.p12 -k switch-build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k switch-build switch-build.keychain
           rm signing.p12
       - name: Build native package
         env:
@@ -93,7 +93,7 @@ jobs:
         run: printf 'Platform package built by CI. No signing or Apple notarization claimed.\n' > signing-status.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: mcp-loom-${{ matrix.platform }}
+          name: mcp-switch-${{ matrix.platform }}
           path: |
             target/${{ matrix.target }}/release/bundle/**/*.dmg
             target/${{ matrix.target }}/release/bundle/**/*.app
@@ -105,7 +105,7 @@ jobs:
           if-no-files-found: error
       - name: Clean macOS signing keychain
         if: runner.os == 'macOS' && secrets.APPLE_CERTIFICATE != ''
-        run: security delete-keychain loom-build.keychain
+        run: security delete-keychain switch-build.keychain
 
   publish:
     if: github.event_name == 'push' || inputs.publish
@@ -115,5 +115,5 @@ jobs:
       - uses: actions/download-artifact@v4
       - uses: softprops/action-gh-release@v2
         with:
-          files: mcp-loom-*/**/*
+          files: mcp-switch-*/**/*
           generate_release_notes: true

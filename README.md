@@ -1,11 +1,42 @@
-# MCP Loom
+# MCP Switch
 
-MCP Loom is an original, local-first desktop app and CLI for managing MCP servers across macOS, Windows, and Linux. It keeps one server library, previews each client write, tests real MCP connections, and optionally exposes approved tools through a loopback gateway.
+MCP Switch is an original, local-first desktop app and CLI for managing MCP servers across macOS, Windows, and Linux. It provides an interactive matrix grid to toggle MCP servers on and off across all your AI providers, previews each client write, tests real MCP connections, and optionally exposes approved tools through a loopback gateway.
 
 MIT-licensed. No account and no telemetry.
 
+![MCP Switch Matrix Grid](docs/screenshots/switch-matrix.png)
+
+## Screenshots & Workflow
+
+### 1. Live Configuration Matrix (Switch Grid)
+The primary screen displays an interactive grid with servers as rows and AI providers as columns. Instantly toggle servers on or off for individual clients, or use row controls (`All ON` / `All OFF`) with automatic comment preservation, atomic writes, and backups.
+
+![MCP Switch Matrix Grid](docs/screenshots/switch-matrix.png)
+
+### 2. Server Library & Connection Testing
+Add local stdio executables or remote Streamable HTTP servers. Test connections via the official `rmcp` SDK to inspect initialization, redact secret logs, and enumerate available tools.
+
+| Server Detail & Test Report | Interactive Tool Inspector |
+|---|---|
+| ![Servers View](docs/screenshots/servers.png) | ![Tool Inspector](docs/screenshots/tool-inspector.png) |
+
+### 3. Multi-Client Preview, Diffs & Drift Detection
+Configure Codex, Claude Code, Claude Desktop, Antigravity, GitHub Copilot, VS Code (with profile support), Cursor, and LM Studio. Review per-client diffs that preserve comments and unrelated settings before applying changes.
+
+| Per-Client Preview & Diff | Client Destinations & Backups |
+|---|---|
+| ![Preview Diffs](docs/screenshots/preview-diff.png) | ![Clients Dashboard](docs/screenshots/clients.png) |
+
+### 4. Loopback Gateway & Bounded Ollama Integration
+Provide clients with a single stable loopback URL (`http://127.0.0.1:8787/mcp/{client}`). Enforce per-client bearer token auth, tool allowlists, and namespacing without touching client configs. Test tool calls with local Ollama models with mandatory user approval.
+
+![Gateway and Ollama Evaluation](docs/screenshots/gateway.png)
+
+---
+
 ## Highlights
 
+- **Interactive Switch Matrix**: Matrix grid with servers as rows and AI providers as columns for single-click toggling
 - Stdio and Streamable HTTP servers, structured/raw editors, official or compatible registry drafts
 - Codex, Claude Code/Desktop, Antigravity, Copilot, VS Code profiles, Cursor, LM Studio, and custom adapters
 - Comment-preserving JSONC/TOML edits, per-client diffs, external-change checks, atomic writes, backups, drift, and rollback
@@ -24,7 +55,7 @@ npm ci
 cargo build --workspace
 npm run dev                 # web UI type-check and Vite development server
 npm run tauri dev           # desktop app
-cargo run -p mcp-loom -- --help
+cargo run -p mcp-switch -- --help
 ```
 
 Checks:
@@ -41,12 +72,13 @@ The deterministic fixture binary supports stdio and `--http 127.0.0.1:PORT`; `--
 ## CLI examples
 
 ```bash
-cargo run -p mcp-loom -- add jellyfish --command /absolute/python -- /absolute/mcp_server.py
-cargo run -p mcp-loom -- list
-cargo run -p mcp-loom -- test jellyfish
-cargo run -p mcp-loom -- apply jellyfish --client cursor --client codex --dry-run
-cargo run -p mcp-loom -- apply jellyfish --client cursor --yes
-cargo run -p mcp-loom -- rollback BACKUP_ID
+cargo run -p mcp-switch -- add jellyfish --command /absolute/python -- /absolute/mcp_server.py
+cargo run -p mcp-switch -- list
+cargo run -p mcp-switch -- clients
+cargo run -p mcp-switch -- test jellyfish
+cargo run -p mcp-switch -- apply jellyfish --client cursor --client codex --dry-run
+cargo run -p mcp-switch -- apply jellyfish --client cursor --yes
+cargo run -p mcp-switch -- rollback BACKUP_ID
 ```
 
 Add `--workspace /absolute/project` to explicitly select workspace scope. `--json` is available for automation. Without `--yes`, `apply` is preview-only.

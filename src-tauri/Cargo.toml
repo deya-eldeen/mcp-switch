@@ -1,11 +1,11 @@
 [package]
-name = "mcp-loom-desktop"
+name = "mcp-switch-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "mcp_loom_desktop_lib"
+name = "mcp_switch_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -14,7 +14,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 anyhow.workspace = true
 directories.workspace = true
-mcp-loom-core = { path = "../crates/core" }
+mcp-switch-core = { path = "../crates/core" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

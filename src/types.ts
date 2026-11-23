@@ -48,6 +48,10 @@ export interface CustomAdapter { id: string; name: string; path: string; format:
 export interface GatewayClient { id: string; name: string; tokenReference: string; allowedTools: string[] }
 export interface GatewayStatus { running: boolean; address?: string; upstreams: Record<string, boolean>; logs: string[] }
 export interface ProposedCall { model: string; toolName: string; arguments: unknown; valid: boolean; message: string }
+export interface MatrixStatus {
+  cells: Record<string, Record<string, boolean>>;
+  drift: Record<string, Record<string, boolean>>;
+}
 
 export function emptyServer(): Server {
   const now = new Date().toISOString();

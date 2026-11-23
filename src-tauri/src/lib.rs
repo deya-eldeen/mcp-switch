@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use mcp_loom_core::{
+use mcp_switch_core::{
     KeyringSecrets, SecretStore, Store,
     config::ConfigManager,
     gateway::RunningGateway,
@@ -189,6 +189,81 @@ async fn call_tool(
         result
     }
     .await;
+    error(result)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatrixStatus {
+    pub cells: BTreeMap<String, BTreeMap<String, bool>>,
+    pub drift: BTreeMap<String, BTreeMap<String, bool>>,
+}
+
+#[tauri::command]
+fn get_matrix(state: State<'_, AppState>) -> CommandResult<MatrixStatus> {
+    let result = (|| {
+        let servers = state.store.list_servers(None)?;
+        let custom = state.store.custom_adapters()?;
+        let clients = state.paths.clients(None)?;
+        let cfg_manager = manager(&state);
+        let mut cells: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
+        let mut drift: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
+        for server in &servers {
+            let mut server_cells = BTreeMap::new();
+            let mut server_drift = BTreeMap::new();
+            for client in &clients {
+                let status = cfg_manager.drift(server, &client.id).unwrap_or(DriftStatus {
+                    client_id: client.id.clone(),
+                    configured: false,
+                    drifted: false,
+                    path: client.path.clone(),
+                    external_entry: None,
+                });
+                server_cells.insert(client.id.clone(), status.configured);
+                server_drift.insert(client.id.clone(), status.drifted);
+            }
+            for adapter in &custom {
+                let status = cfg_manager.drift(server, &adapter.id).unwrap_or(DriftStatus {
+                    client_id: adapter.id.clone(),
+                    configured: false,
+                    drifted: false,
+                    path: adapter.path.clone(),
+                    external_entry: None,
+                });
+                server_cells.insert(adapter.id.clone(), status.configured);
+                server_drift.insert(adapter.id.clone(), status.drifted);
+            }
+            cells.insert(server.id.clone(), server_cells);
+            drift.insert(server.id.clone(), server_drift);
+        }
+        Ok(MatrixStatus { cells, drift })
+    })();
+    error(result)
+}
+
+#[tauri::command]
+fn toggle_client_server(
+    state: State<'_, AppState>,
+    server_id: String,
+    client_id: String,
+    enabled: bool,
+) -> CommandResult<ApplyResult> {
+    let result = (|| {
+        let mut server = state
+            .store
+            .get_server(&server_id)?
+            .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
+        server.enabled = enabled;
+        let target = ClientTarget {
+            client_id: client_id.clone(),
+            scope: Scope::User,
+            workspace: None,
+            profile_id: None,
+        };
+        let cfg_manager = manager(&state);
+        let preview = cfg_manager.preview(&server, target)?;
+        cfg_manager.apply(&server, &preview)
+    })();
     error(result)
 }
 
@@ -448,11 +523,11 @@ async fn ollama_follow_up(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let directories = directories::ProjectDirs::from("dev", "MCP Loom", "MCP Loom")
+    let directories = directories::ProjectDirs::from("dev", "MCP Switch", "MCP Switch")
         .expect("application data directory");
     std::fs::create_dir_all(directories.data_local_dir())
         .expect("create application data directory");
-    let store = Store::open(directories.data_local_dir().join("loom.db")).expect("open database");
+    let store = Store::open(directories.data_local_dir().join("switch.db")).expect("open database");
     let paths = PathContext::from_env().expect("home directory");
     tauri::Builder::default()
         .manage(AppState {
@@ -474,6 +549,8 @@ pub fn run() {
             rollback,
             test_connection,
             call_tool,
+            get_matrix,
+            toggle_client_server,
             drift_status,
             import_external,
             save_custom_adapter,
@@ -488,5 +565,5 @@ pub fn run() {
             ollama_follow_up,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running MCP Loom");
+        .expect("error while running MCP Switch");
 }

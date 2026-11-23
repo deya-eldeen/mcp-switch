@@ -1,3 +1,3 @@
 fn main() {
-    mcp_loom_desktop_lib::run()
+    mcp_switch_desktop_lib::run()
 }

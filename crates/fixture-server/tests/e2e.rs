@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use mcp_loom_core::{
+use mcp_switch_core::{
     gateway::{RunningGateway, namespaced},
     model::{Server, Transport},
     tester::McpClient,
@@ -14,7 +14,7 @@ fn fixture(args: &[&str]) -> Server {
     Server::new(
         "fixture",
         Transport::Stdio {
-            command: env!("CARGO_BIN_EXE_mcp-loom-fixture-server").into(),
+            command: env!("CARGO_BIN_EXE_mcp-switch-fixture-server").into(),
             args: args.iter().map(|value| (*value).into()).collect(),
             cwd: None,
             env: BTreeMap::new(),
@@ -77,7 +77,7 @@ async fn http_forwarding_and_gateway_enforce_access() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_mcp-loom-fixture-server"))
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_mcp-switch-fixture-server"))
         .args(["--http", &address.to_string()])
         .stderr(Stdio::inherit())
         .kill_on_drop(true)

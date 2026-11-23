@@ -1,27 +1,504 @@
 import { invoke } from "@tauri-apps/api/core";
+import type {
+  ApplyResult,
+  Backup,
+  ClientInfo,
+  ClientTarget,
+  ConfigPreview,
+  ConnectionReport,
+  CustomAdapter,
+  GatewayClient,
+  GatewayStatus,
+  MatrixStatus,
+  ProposedCall,
+  RegistryEntry,
+  Server,
+} from "./types";
+
+const isTauri =
+  typeof window !== "undefined" &&
+  Boolean(
+    (window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown })
+      .__TAURI_INTERNALS__ ||
+      (window as unknown as { __TAURI__?: unknown }).__TAURI__,
+  );
+
+const mockServers: Server[] = [
+  {
+    id: "jellyfish-id",
+    name: "jellyfish",
+    enabled: true,
+    description: "Project management & issue tracking local MCP server",
+    secretFields: [],
+    transport: {
+      type: "stdio",
+      command: "/Users/sage/Projects/Project_Management/.venv/bin/python",
+      args: ["/Users/sage/Projects/Project_Management/mcp_server.py"],
+      env: {},
+    },
+    createdAt: "2026-11-20T10:00:00Z",
+    updatedAt: "2026-11-23T11:45:00Z",
+    lastTestPassedAt: "2026-11-23T12:00:00Z",
+  },
+  {
+    id: "context-hub-id",
+    name: "context-hub",
+    enabled: true,
+    description: "Central workspace documentation & symbol indexing service",
+    secretFields: ["header:Authorization"],
+    transport: {
+      type: "streamableHttp",
+      url: "http://127.0.0.1:8787/mcp/default",
+      headers: { Authorization: "Bearer [STORED_IN_KEYCHAIN]" },
+    },
+    createdAt: "2026-11-21T14:30:00Z",
+    updatedAt: "2026-11-23T09:15:00Z",
+    lastTestPassedAt: "2026-11-23T11:50:00Z",
+  },
+  {
+    id: "sqlite-explorer-id",
+    name: "sqlite-explorer",
+    enabled: false,
+    description: "Read-only query analyzer for application telemetry",
+    secretFields: [],
+    transport: {
+      type: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-sqlite", "--db", "/var/data/app.db"],
+      env: {},
+    },
+    createdAt: "2026-11-22T08:20:00Z",
+    updatedAt: "2026-11-22T08:20:00Z",
+  },
+];
+
+const mockClients: ClientInfo[] = [
+  {
+    id: "codex",
+    name: "Codex",
+    detected: true,
+    path: "~/.codex/config.toml",
+    format: "toml",
+    supportsWorkspace: true,
+    supportsComments: true,
+    scope: "user",
+  },
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    detected: true,
+    path: "~/.claude.json",
+    format: "json",
+    supportsWorkspace: true,
+    supportsComments: false,
+    scope: "user",
+  },
+  {
+    id: "claude-desktop",
+    name: "Claude Desktop",
+    detected: true,
+    path: "~/Library/Application Support/Claude/claude_desktop_config.json",
+    format: "json",
+    supportsWorkspace: false,
+    supportsComments: false,
+    scope: "user",
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    detected: true,
+    path: "~/.gemini/config/mcp_config.json",
+    format: "json",
+    supportsWorkspace: true,
+    supportsComments: false,
+    scope: "user",
+  },
+  {
+    id: "copilot",
+    name: "GitHub Copilot",
+    detected: true,
+    path: "~/.copilot/mcp-config.json",
+    format: "json",
+    supportsWorkspace: true,
+    supportsComments: false,
+    scope: "user",
+  },
+  {
+    id: "vscode",
+    name: "VS Code",
+    detected: true,
+    path: "~/Library/Application Support/Code/User/mcp.json",
+    format: "jsonc",
+    supportsWorkspace: true,
+    supportsComments: true,
+    scope: "user",
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    detected: true,
+    path: "~/.cursor/mcp.json",
+    format: "json",
+    supportsWorkspace: true,
+    supportsComments: true,
+    scope: "user",
+  },
+  {
+    id: "lm-studio",
+    name: "LM Studio",
+    detected: false,
+    path: "~/.lmstudio/mcp.json",
+    format: "json",
+    supportsWorkspace: false,
+    supportsComments: false,
+    scope: "user",
+  },
+];
+
+const mockMatrix: MatrixStatus = {
+  cells: {
+    "jellyfish-id": {
+      cursor: true,
+      vscode: true,
+      codex: true,
+      "claude-code": true,
+      "claude-desktop": false,
+      antigravity: true,
+      copilot: false,
+      "lm-studio": false,
+    },
+    "context-hub-id": {
+      cursor: true,
+      vscode: true,
+      codex: false,
+      "claude-code": true,
+      "claude-desktop": true,
+      antigravity: true,
+      copilot: true,
+      "lm-studio": false,
+    },
+    "sqlite-explorer-id": {
+      cursor: false,
+      vscode: false,
+      codex: false,
+      "claude-code": false,
+      "claude-desktop": false,
+      antigravity: false,
+      copilot: false,
+      "lm-studio": false,
+    },
+  },
+  drift: {
+    "jellyfish-id": {
+      cursor: false,
+      vscode: true,
+      codex: false,
+      "claude-code": false,
+      "claude-desktop": false,
+      antigravity: false,
+      copilot: false,
+      "lm-studio": false,
+    },
+    "context-hub-id": {
+      cursor: false,
+      vscode: false,
+      codex: false,
+      "claude-code": false,
+      "claude-desktop": false,
+      antigravity: false,
+      copilot: false,
+      "lm-studio": false,
+    },
+    "sqlite-explorer-id": {
+      cursor: false,
+      vscode: false,
+      codex: false,
+      "claude-code": false,
+      "claude-desktop": false,
+      antigravity: false,
+      copilot: false,
+      "lm-studio": false,
+    },
+  },
+};
+
+const mockReport: ConnectionReport = {
+  success: true,
+  tools: [
+    {
+      name: "search_issues",
+      description: "Search open and closed issues by keyword, milestone, or assignee",
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search keyword or tag filter" },
+          status: {
+            type: "string",
+            description: "Issue status filter",
+            enum: ["open", "closed", "all"],
+          },
+          limit: { type: "integer", description: "Maximum number of results to return" },
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "create_task",
+      description: "Create a new project task with priority and metadata",
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Task title" },
+          description: { type: "string", description: "Detailed description of requirements" },
+          priority: { type: "string", enum: ["low", "medium", "high", "urgent"] },
+        },
+        required: ["title"],
+      },
+    },
+    {
+      name: "get_project_summary",
+      description: "Retrieve active milestone stats, burndown, and open blockers",
+      inputSchema: {
+        type: "object",
+        properties: {
+          milestone: { type: "string", description: "Target milestone name" },
+        },
+      },
+    },
+  ],
+  logs: [
+    "Child process spawned with PID 89412",
+    "Sent JSON-RPC initialize request (protocol version 2024-11-05)",
+    "Server responded: MCP Switch Fixture Protocol (tools capability enabled)",
+    "Initialized successfully in 48ms",
+    "Discovered 3 callable tools with valid JSON schemas",
+  ],
+  stderr: [],
+};
 
 export const api = {
-  listServers: (query?: string) => invoke<import("./types").Server[]>("list_servers", { query }),
-  saveServer: (server: import("./types").Server) => invoke<import("./types").Server>("save_server", { server }),
-  deleteServer: (id: string) => invoke<boolean>("delete_server", { id }),
-  setEnabled: (id: string, enabled: boolean) => invoke<void>("set_server_enabled", { id, enabled }),
-  listClients: (workspace?: string) => invoke<import("./types").ClientInfo[]>("list_clients", { workspace }),
-  preview: (serverId: string, targets: import("./types").ClientTarget[]) => invoke<import("./types").ConfigPreview[]>("preview_changes", { serverId, targets }),
-  apply: (serverId: string, previews: import("./types").ConfigPreview[]) => invoke<import("./types").ApplyResult[]>("apply_changes", { serverId, previews }),
-  test: (serverId: string, timeoutSeconds = 15) => invoke<import("./types").ConnectionReport>("test_connection", { serverId, timeoutSeconds }),
-  callTool: (serverId: string, toolName: string, args: unknown) => invoke<{ content: unknown; isError: boolean }>("call_tool", { serverId, toolName, arguments: args }),
-  backups: () => invoke<import("./types").Backup[]>("list_backups"),
-  rollback: (backupId: string) => invoke<string>("rollback", { backupId }),
-  drift: (serverId: string, clientId: string) => invoke<{ clientId: string; path: string; drifted: boolean; configured: boolean; externalEntry?: unknown }>("drift_status", { serverId, clientId }),
-  importExternal: (serverId: string, target: import("./types").ClientTarget) => invoke<import("./types").Server>("import_external", { serverId, target }),
-  saveAdapter: (adapter: import("./types").CustomAdapter) => invoke<void>("save_custom_adapter", { adapter }),
-  registry: (query: string, baseUrl?: string) => invoke<import("./types").RegistryEntry[]>("registry_search", { query, baseUrl }),
-  createGatewayClient: (input: { name: string; allowedTools: string[] }) => invoke<{ client: import("./types").GatewayClient; token: string }>("create_gateway_client", { input }),
-  gatewayClients: () => invoke<import("./types").GatewayClient[]>("list_gateway_clients"),
-  startGateway: (port: number, serverIds: string[], clientIds: string[]) => invoke<import("./types").GatewayStatus>("start_gateway", { port, serverIds, clientIds }),
-  stopGateway: () => invoke<void>("stop_gateway"),
-  gatewayStatus: () => invoke<import("./types").GatewayStatus>("gateway_status"),
-  ollamaModels: (endpoint: string) => invoke<string[]>("ollama_models", { endpoint }),
-  ollamaPropose: (endpoint: string, model: string, prompt: string, serverId: string, toolNames: string[]) => invoke<import("./types").ProposedCall>("ollama_propose", { endpoint, model, prompt, serverId, toolNames }),
-  ollamaFollowUp: (endpoint: string, proposal: import("./types").ProposedCall, prompt: string, result: unknown) => invoke<string>("ollama_follow_up", { endpoint, proposal, prompt, result }),
+  listServers: async (query?: string) => {
+    if (isTauri) return invoke<Server[]>("list_servers", { query });
+    if (!query) return mockServers;
+    return mockServers.filter((s) =>
+      s.name.toLowerCase().includes(query.toLowerCase()) ||
+      s.description.toLowerCase().includes(query.toLowerCase()),
+    );
+  },
+  saveServer: async (server: Server) => {
+    if (isTauri) return invoke<Server>("save_server", { server });
+    return server;
+  },
+  deleteServer: async (id: string) => {
+    if (isTauri) return invoke<boolean>("delete_server", { id });
+    return true;
+  },
+  setEnabled: async (id: string, enabled: boolean) => {
+    if (isTauri) return invoke<void>("set_server_enabled", { id, enabled });
+    const match = mockServers.find((s) => s.id === id);
+    if (match) match.enabled = enabled;
+  },
+  listClients: async (workspace?: string) => {
+    if (isTauri) return invoke<ClientInfo[]>("list_clients", { workspace });
+    return mockClients;
+  },
+  preview: async (serverId: string, targets: ClientTarget[]) => {
+    if (isTauri) return invoke<ConfigPreview[]>("preview_changes", { serverId, targets });
+    return targets.map((t) => ({
+      id: `preview-${t.clientId}`,
+      target: t,
+      path: mockClients.find((c) => c.id === t.clientId)?.path || `~/.${t.clientId}/config.json`,
+      before: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {}\n}`,
+      after: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {\n    "jellyfish": {\n      "command": "/Users/sage/Projects/Project_Management/.venv/bin/python",\n      "args": ["/Users/sage/Projects/Project_Management/mcp_server.py"]\n    }\n  }\n}`,
+      diff: `--- a/${t.clientId}/mcp.json\n+++ b/${t.clientId}/mcp.json\n@@ -2,3 +2,9 @@\n   // User preferences\n   "telemetry": false,\n-  "mcpServers": {}\n+  "mcpServers": {\n+    "jellyfish": {\n+      "command": "/Users/sage/Projects/Project_Management/.venv/bin/python",\n+      "args": [\n+        "/Users/sage/Projects/Project_Management/mcp_server.py"\n+      ]\n+    }\n+  }\n }`,
+      fingerprint: "sha256-mock-hash",
+      existed: true,
+    }));
+  },
+  apply: async (serverId: string, previews: ConfigPreview[]): Promise<ApplyResult[]> => {
+    if (isTauri) return invoke<ApplyResult[]>("apply_changes", { serverId, previews });
+    return previews.map((p) => ({
+      clientId: p.target.clientId,
+      path: p.path,
+      success: true,
+      backupId: `backup-${p.target.clientId}-123`,
+    }));
+  },
+  test: async (serverId: string, timeoutSeconds = 15) => {
+    if (isTauri) return invoke<ConnectionReport>("test_connection", { serverId, timeoutSeconds });
+    return mockReport;
+  },
+  callTool: async (serverId: string, toolName: string, args: unknown) => {
+    if (isTauri) return invoke<{ content: unknown; isError: boolean }>("call_tool", { serverId, toolName, arguments: args });
+    return {
+      content: {
+        status: "success",
+        matched_issues: [
+          { id: "JLY-104", title: "Implement token auto-refresh", priority: "high", state: "open" },
+          { id: "JLY-108", title: "Add token revocation hook", priority: "medium", state: "in_progress" },
+        ],
+        count: 2,
+      },
+      isError: false,
+    };
+  },
+  backups: async () => {
+    if (isTauri) return invoke<Backup[]>("list_backups");
+    return [
+      { id: "b1", clientId: "cursor", path: "~/.cursor/mcp.json", createdAt: "2026-11-23T11:45:00Z", existed: true },
+      { id: "b2", clientId: "vscode", path: "~/Library/Application Support/Code/User/mcp.json", createdAt: "2026-11-23T11:30:00Z", existed: true },
+      { id: "b3", clientId: "codex", path: "~/.codex/config.toml", createdAt: "2026-11-23T09:15:00Z", existed: true },
+      { id: "b4", clientId: "claude-code", path: "~/.claude.json", createdAt: "2026-11-22T16:00:00Z", existed: true },
+    ];
+  },
+  rollback: async (backupId: string) => {
+    if (isTauri) return invoke<string>("rollback", { backupId });
+    return "Rolled back successfully";
+  },
+  drift: async (serverId: string, clientId: string) => {
+    if (isTauri) return invoke<{ clientId: string; path: string; drifted: boolean; configured: boolean; externalEntry?: unknown }>("drift_status", { serverId, clientId });
+    const isDrifted = clientId === "vscode";
+    return {
+      clientId,
+      path: mockClients.find((c) => c.id === clientId)?.path || "",
+      drifted: isDrifted,
+      configured: true,
+      externalEntry: isDrifted ? { command: "/usr/local/bin/python", args: ["other.py"] } : undefined,
+    };
+  },
+  importExternal: async (serverId: string, target: ClientTarget) => {
+    if (isTauri) return invoke<Server>("import_external", { serverId, target });
+    return mockServers[0];
+  },
+  saveAdapter: async (adapter: CustomAdapter) => {
+    if (isTauri) return invoke<void>("save_custom_adapter", { adapter });
+  },
+  registry: async (query: string, baseUrl?: string): Promise<RegistryEntry[]> => {
+    if (isTauri) return invoke<RegistryEntry[]>("registry_search", { query, baseUrl });
+    return [
+      {
+        name: "github-tools",
+        description: "Official GitHub tool server for issues, PRs, and repositories",
+        version: "1.2.0",
+        draft: {
+          id: "draft-github",
+          name: "github-tools",
+          enabled: true,
+          description: "Official GitHub tool server for issues, PRs, and repositories",
+          secretFields: ["env:GITHUB_PERSONAL_ACCESS_TOKEN"],
+          transport: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-github"],
+            env: { GITHUB_PERSONAL_ACCESS_TOKEN: "$GITHUB_TOKEN" },
+          },
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    ];
+  },
+  createGatewayClient: async (input: { name: string; allowedTools: string[] }) => {
+    if (isTauri) return invoke<{ client: GatewayClient; token: string }>("create_gateway_client", { input });
+    return {
+      client: { id: "client-cursor-dev", name: input.name, tokenReference: "tok-ref-1", allowedTools: input.allowedTools },
+      token: "switch_live_sec_89f02b3c4d5e6a718293",
+    };
+  },
+  gatewayClients: async () => {
+    if (isTauri) return invoke<GatewayClient[]>("list_gateway_clients");
+    return [
+      {
+        id: "client-cursor-dev",
+        name: "Cursor Development",
+        tokenReference: "tok-1",
+        allowedTools: ["jellyfish__search_issues", "jellyfish__create_task"],
+      },
+      {
+        id: "client-claude-agent",
+        name: "Claude Code Agent",
+        tokenReference: "tok-2",
+        allowedTools: ["context-hub__get_summary"],
+      },
+    ];
+  },
+  startGateway: async (port: number, serverIds: string[], clientIds: string[]) => {
+    if (isTauri) return invoke<GatewayStatus>("start_gateway", { port, serverIds, clientIds });
+    return {
+      running: true,
+      address: `127.0.0.1:${port}`,
+      upstreams: { jellyfish: true, "context-hub": true },
+      logs: [
+        `[12:30:00] Gateway listening on http://127.0.0.1:${port}/mcp/{client}`,
+        "[12:30:01] Initialized upstream 'jellyfish' (stdio)",
+        "[12:30:01] Connected upstream 'context-hub' (Streamable HTTP)",
+        "[12:30:10] Client 'Cursor Development' connected (allowed: 2 tools)",
+        "[12:30:12] Health probe returned HTTP 200 OK",
+      ],
+    };
+  },
+  stopGateway: async () => {
+    if (isTauri) return invoke<void>("stop_gateway");
+  },
+  gatewayStatus: async () => {
+    if (isTauri) return invoke<GatewayStatus>("gateway_status");
+    return {
+      running: true,
+      address: "127.0.0.1:8787",
+      upstreams: { jellyfish: true, "context-hub": true },
+      logs: [
+        "[12:30:00] Gateway listening on http://127.0.0.1:8787/mcp/{client}",
+        "[12:30:01] Initialized upstream 'jellyfish' (stdio)",
+        "[12:30:01] Connected upstream 'context-hub' (Streamable HTTP)",
+        "[12:30:10] Client 'Cursor Development' authorized with Bearer token",
+        "[12:30:14] Enforced allowlist policy: jellyfish__search_issues permitted",
+      ],
+    };
+  },
+  getMatrix: async (): Promise<MatrixStatus> => {
+    if (isTauri) return invoke<MatrixStatus>("get_matrix");
+    return {
+      cells: JSON.parse(JSON.stringify(mockMatrix.cells)),
+      drift: JSON.parse(JSON.stringify(mockMatrix.drift)),
+    };
+  },
+  toggleClientServer: async (
+    serverId: string,
+    clientId: string,
+    enabled: boolean,
+  ): Promise<ApplyResult> => {
+    if (isTauri) {
+      return invoke<ApplyResult>("toggle_client_server", {
+        serverId,
+        clientId,
+        enabled,
+      });
+    }
+    if (!mockMatrix.cells[serverId]) mockMatrix.cells[serverId] = {};
+    mockMatrix.cells[serverId][clientId] = enabled;
+    return {
+      clientId,
+      path: mockClients.find((c) => c.id === clientId)?.path || "",
+      success: true,
+      backupId: `backup-${clientId}-${Date.now()}`,
+    };
+  },
+  ollamaModels: async (endpoint: string) => {
+    if (isTauri) return invoke<string[]>("ollama_models", { endpoint });
+    return ["llama3.2:latest", "qwen2.5-coder:7b", "mistral-nemo:latest"];
+  },
+  ollamaPropose: async (endpoint: string, model: string, prompt: string, serverId: string, toolNames: string[]) => {
+    if (isTauri) return invoke<ProposedCall>("ollama_propose", { endpoint, model, prompt, serverId, toolNames });
+    return {
+      model,
+      toolName: toolNames[0] || "search_issues",
+      arguments: { query: "auth token refresh", status: "open", limit: 5 },
+      valid: true,
+      message: "Model produced conforming arguments matching the inputSchema.",
+    };
+  },
+  ollamaFollowUp: async (endpoint: string, proposal: ProposedCall, prompt: string, result: unknown) => {
+    if (isTauri) return invoke<string>("ollama_follow_up", { endpoint, proposal, prompt, result });
+    return "Based on the search results, there are two active tickets regarding auth token handling: JLY-104 (token auto-refresh) and JLY-108 (token revocation hook). Would you like to update their status?";
+  },
 };

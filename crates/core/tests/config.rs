@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
-use mcp_loom_core::{
+use mcp_switch_core::{
     MemorySecrets,
     config::ConfigManager,
     model::{ClientTarget, ConfigFormat, CustomAdapter, Scope, Server, Transport},

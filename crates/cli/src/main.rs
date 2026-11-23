@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use mcp_loom_core::{
+use mcp_switch_core::{
     KeyringSecrets,
     config::ConfigManager,
     model::{ClientTarget, Scope, Server, Transport},
@@ -17,7 +17,7 @@ use mcp_loom_core::{
 
 #[derive(Parser)]
 #[command(
-    name = "mcp-loom",
+    name = "mcp-switch",
     version,
     about = "Manage MCP servers without locking them to one client"
 )]
@@ -261,9 +261,9 @@ fn database_path(path: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(path) = path {
         return Ok(path);
     }
-    let directories = directories::ProjectDirs::from("dev", "MCP Loom", "MCP Loom")
+    let directories = directories::ProjectDirs::from("dev", "MCP Switch", "MCP Switch")
         .context("Unable to locate application data")?;
-    Ok(directories.data_local_dir().join("loom.db"))
+    Ok(directories.data_local_dir().join("switch.db"))
 }
 
 #[allow(dead_code)]

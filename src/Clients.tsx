@@ -4,9 +4,14 @@ import type { Backup, ClientInfo, CustomAdapter, Server } from "./types";
 
 export default function Clients({ servers, onError }: { servers: Server[]; onError: (error: string) => void }) {
   const [clients, setClients] = useState<ClientInfo[]>([]);
-  const [serverId, setServerId] = useState("");
+  const [serverId, setServerId] = useState(servers[0]?.id || "");
   const [custom, setCustom] = useState(false);
   const [backups, setBackups] = useState<Backup[]>([]);
+  useEffect(() => {
+    if (!serverId && servers.length > 0) {
+      setServerId(servers[0].id);
+    }
+  }, [servers, serverId]);
   const reload = useCallback(async () => {
     try { setClients(await api.listClients()); setBackups(await api.backups()); }
     catch (reason) { onError(String(reason)); }

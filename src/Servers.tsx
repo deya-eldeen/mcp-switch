@@ -16,6 +16,14 @@ export default function Servers({ servers, reload, onError }: Props) {
   const [query, setQuery] = useState("");
   const current = servers.find(server => server.id === selected) || servers[0];
 
+  useEffect(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    if (!current) return;
+    if (view === "preview") setPreview(current);
+    else if (view === "inspector") setInspector(current);
+    else if (view === "report") void test(current);
+  }, [current?.id]);
+
   async function test(server: Server) {
     setBusy(true); setReport(undefined);
     try { const result = await api.test(server.id); setReport(result); await reload(); if (!result.success) onError(result.error || "Connection failed"); }

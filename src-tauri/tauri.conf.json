@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MCP Loom",
+  "productName": "MCP Switch",
   "version": "0.1.0",
-  "identifier": "dev.mcploom.desktop",
+  "identifier": "dev.mcpswitch.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "MCP Loom", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640 }],
+    "windows": [{ "title": "MCP Switch", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640 }],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
   },
   "bundle": {

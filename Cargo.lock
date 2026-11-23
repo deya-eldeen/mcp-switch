@@ -2405,20 +2405,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
-name = "mcp-loom"
+name = "mcp-switch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "directories",
- "mcp-loom-core",
+ "mcp-switch-core",
  "serde",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "mcp-loom-core"
+name = "mcp-switch-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2451,12 +2451,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "mcp-loom-desktop"
+name = "mcp-switch-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "directories",
- "mcp-loom-core",
+ "mcp-switch-core",
  "rand 0.9.5",
  "serde",
  "serde_json",
@@ -2467,13 +2467,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "mcp-loom-fixture-server"
+name = "mcp-switch-fixture-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "clap",
- "mcp-loom-core",
+ "mcp-switch-core",
  "reqwest 0.13.5",
  "rmcp",
  "schemars 1.2.3",
