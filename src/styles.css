@@ -49,7 +49,7 @@
 .switch-toggle.on .switch-label{left:10px;color:var(--green)}
 .switch-toggle.off .switch-label{right:10px;color:#6d786e}
 .switch-toggle.loading{opacity:.5;cursor:wait}
-.drift-pill{font-size:8px;padding:2px 5px;cursor:help}
+.drift-pill{font-size:8px;padding:2px 5px;cursor:pointer;border:0}.drift-pill:hover,.badge-button:hover{filter:brightness(1.25)}
 .cell-diff-btn{background:none;border:none;font-size:9px;color:var(--muted);padding:2px 4px;border-radius:3px;cursor:pointer;text-decoration:underline;opacity:.7}
 .cell-diff-btn:hover{color:var(--green);opacity:1}
 .matrix-actions-cell{text-align:center}
@@ -64,3 +64,4 @@
 @media(max-width:1050px){.about-grid{grid-template-columns:1fr}.warning-banner{padding:12px 25px}}
 .import-source{display:flex;align-items:center;gap:12px;margin:14px 0 10px}.import-text{min-height:180px}.import-status{min-height:26px;margin:10px 0;font-size:12px}.import-status .badge{margin-right:6px}
 .import-list{display:grid;gap:10px;max-height:360px;overflow:auto;padding-right:4px}.import-row{background:#1b1f1c;border:1px solid var(--line);border-radius:9px;padding:12px 14px;display:grid;gap:6px}.import-row.skipped{opacity:.6}.import-row-head{display:grid;grid-template-columns:1fr 210px;gap:10px}.import-row-head input,.import-row-head select{padding:7px 10px}.import-command{font-size:11px;color:#c8d7ca;word-break:break-all}.import-row p{margin:0;font-size:12px}.import-row .note{color:var(--amber)}.import-row small{font-size:10px}.import-secrets{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:11px;color:var(--muted)}.import-secrets label{flex-direction:row;align-items:center;gap:5px;font-weight:400;color:var(--text)}.import-secrets input{width:auto}.import-warnings{margin:0;padding-left:18px;color:var(--amber);font-size:11px}
+.badge-button{border:0;cursor:pointer;margin-left:6px}.drift-notice{margin:9px 0 0;color:var(--green);font-size:12px}.diff-line{display:block;min-height:1.2em}.diff-line.add{color:var(--green);background:#203d2855}.diff-line.del{color:var(--red);background:#64352f55}.diff-line.meta{color:var(--muted)}

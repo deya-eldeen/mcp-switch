@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - "All OFF" in the switch matrix now removes the server from every client instead of writing it in again, and the per-cell diff now previews the change the toggle would make.
 - The gateway client list failed to load because of an invalid database query.
 - Stopping or timing out a stdio server now stops its child processes too (for example servers started through `npx`, `uvx` or `docker`). Unix only for now.
+- Confirmations now appear inside the app. On macOS the system dialog was never shown, so Reapply, backup Rollback and Delete, server Delete and gateway Revoke did nothing.
+- Drift now means that a server's own entry was changed outside MCP Switch (edited, removed, or added back after being turned off). Other edits to the same file, such as another server or a client rewriting its settings, no longer count. Click **DRIFT** in the matrix or **External drift** on the Clients page to see what changed, then keep the file's version or restore MCP Switch's. Keeping the file's version clears the drift, keeps stored secrets and moves new plaintext secrets to the keychain.
+- The window is dark from the first frame instead of flashing white in light mode.
 
 ### Added
 
