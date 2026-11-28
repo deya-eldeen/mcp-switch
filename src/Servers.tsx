@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { useConfirm } from "./Confirm";
 import ImportServers from "./ImportServers";
 import type { ClientInfo, ClientTarget, ConfigPreview, ConnectionReport, RegistryEntry, Schema, Server, Tool } from "./types";
 import { emptyServer } from "./types";
@@ -16,7 +17,12 @@ export default function Servers({ servers, reload, onError }: Props) {
   const [report, setReport] = useState<ConnectionReport>();
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
+  const [confirm, confirmDialog] = useConfirm();
   const current = servers.find(server => server.id === selected) || servers[0];
+  async function remove(server: Server) {
+    if (!await confirm({ title: `Delete ${server.name}?`, message: "It is removed from the library together with its stored secrets. Client configuration files are not changed.", confirmLabel: "Delete", danger: true })) return;
+    try { await api.deleteServer(server.id); await reload(); } catch (reason) { onError(String(reason)); }
+  }
 
   useEffect(() => {
     const view = new URLSearchParams(window.location.search).get("view");
@@ -58,7 +64,7 @@ export default function Servers({ servers, reload, onError }: Props) {
         <div className="config-card"><small>LAUNCH CONFIGURATION</small><pre>{current.transport.type === "stdio" ? [current.transport.command, ...current.transport.args].join("\n") : current.transport.url}</pre></div>
         <div className="primary-actions"><button disabled={busy} className="button primary" onClick={() => void test(current)}>{busy ? "Testing…" : "Test connection"}</button><button className="button secondary" onClick={() => setPreview(current)}>Preview changes</button><button className="button secondary" onClick={() => setInspector(current)}>Tool inspector</button></div>
         {report && <div className={report.success ? "report success" : "report failure"}><strong>{report.success ? `Connected · ${report.tools.length} tools` : "Connection failed"}</strong>{report.error && <p>{report.error}</p>}<div className="log-columns"><pre>{report.logs.join("\n")}</pre>{report.stderr.length > 0 && <pre>{report.stderr.join("\n")}</pre>}</div></div>}
-        <div className="detail-footer"><button className="text-button" onClick={() => void api.setEnabled(current.id, !current.enabled).then(() => reload()).catch(reason => onError(String(reason)))}>{current.enabled ? "Disable" : "Enable"}</button><button className="text-button danger" onClick={() => { if (confirm(`Delete ${current.name} from the library? Client files are not changed.`)) void api.deleteServer(current.id).then(() => reload()).catch(reason => onError(String(reason))); }}>Delete</button></div>
+        <div className="detail-footer"><button className="text-button" onClick={() => void api.setEnabled(current.id, !current.enabled).then(() => reload()).catch(reason => onError(String(reason)))}>{current.enabled ? "Disable" : "Enable"}</button><button className="text-button danger" onClick={() => void remove(current)}>Delete</button></div>
       </div> : <div className="panel empty detail-empty"><strong>No server selected</strong></div>}
     </div>
     {importing && <ImportServers library={servers} onClose={() => setImporting(false)} onError={onError} onImported={async imported => { setImporting(false); await reload(); setSelected(imported[0]?.id); }} />}
@@ -66,6 +72,7 @@ export default function Servers({ servers, reload, onError }: Props) {
     {registry && <Registry onClose={() => setRegistry(false)} onError={onError} onDraft={draft => { setRegistry(false); setEditing(draft); }} />}
     {preview && <Preview server={preview} onClose={() => setPreview(undefined)} onError={onError} />}
     {inspector && <Inspector server={inspector} onClose={() => setInspector(undefined)} onError={onError} />}
+    {confirmDialog}
   </section>;
 }
 

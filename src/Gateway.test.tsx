@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Gateway from "./Gateway";
@@ -19,15 +19,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Gateway clients", () => {
-  it("revokes a client only after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  it("revokes a client only after confirmation in the app", async () => {
     mocked.deleteGatewayClient.mockResolvedValue(true);
     render(<Gateway servers={[]} onError={vi.fn()} />);
     const revoke = await screen.findByRole("button", { name: "Revoke Cursor" });
     await userEvent.click(revoke);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(mocked.deleteGatewayClient).not.toHaveBeenCalled();
     await userEvent.click(revoke);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    await userEvent.click(within(screen.getByRole("alertdialog", { name: "Revoke Cursor?" })).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(mocked.deleteGatewayClient).toHaveBeenCalledWith("c1"));
   });
 
