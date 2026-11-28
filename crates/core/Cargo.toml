@@ -21,7 +21,6 @@ jsonc-parser.workspace = true
 jsonschema.workspace = true
 keyring.workspace = true
 process-wrap.workspace = true
-rand.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
 rusqlite.workspace = true

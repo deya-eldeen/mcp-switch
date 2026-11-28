@@ -29,15 +29,13 @@ pub struct PathContext {
 }
 
 impl PathContext {
+    /// The real home directory, honoring `CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
+    /// `COPILOT_HOME`, `XDG_CONFIG_HOME` and `APPDATA`.
     pub fn from_env() -> Result<Self> {
         let home = directories::UserDirs::new()
             .context("Unable to determine home directory")?
             .home_dir()
             .to_path_buf();
-        Ok(Self::with_home(home))
-    }
-
-    pub fn with_home(home: PathBuf) -> Self {
         let mut overrides = BTreeMap::new();
         for key in [
             "CODEX_HOME",
@@ -50,7 +48,13 @@ impl PathContext {
                 overrides.insert(key.into(), PathBuf::from(value));
             }
         }
-        Self::with_overrides(home, overrides)
+        Ok(Self::with_overrides(home, overrides))
+    }
+
+    /// An isolated home: every client path is inside `home`, whatever the
+    /// environment says. Used by tests and the CLI's hidden `--home` option.
+    pub fn with_home(home: PathBuf) -> Self {
+        Self::with_overrides(home, BTreeMap::new())
     }
 
     pub fn with_overrides(home: PathBuf, overrides: BTreeMap<String, PathBuf>) -> Self {
