@@ -3,6 +3,12 @@ name = "mcp-switch-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+publish = false
 
 [dependencies]
 anyhow.workspace = true
@@ -14,6 +20,7 @@ hex.workspace = true
 jsonc-parser.workspace = true
 jsonschema.workspace = true
 keyring.workspace = true
+process-wrap.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
@@ -31,6 +38,20 @@ tower-service.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+# keyring only talks to a real OS credential store when a platform backend is
+# enabled; without one it silently falls back to an in-memory mock.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 schemars.workspace = true

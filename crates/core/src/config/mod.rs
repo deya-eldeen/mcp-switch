@@ -1,4 +1,4 @@
-mod json_patch;
+pub(crate) mod json_patch;
 
 use std::{
     collections::BTreeMap,
@@ -67,6 +67,7 @@ impl ConfigManager {
             bail!("Configuration changed while preparing the backup. No file was written.");
         }
         if let Err(error) = atomic_write(&preview.path, preview.after.as_bytes()) {
+            tracing::warn!(client = %preview.target.client_id, path = %preview.path.display(), "Config write failed: {error:#}");
             return Ok(ApplyResult {
                 client_id: preview.target.client_id.clone(),
                 path: preview.path.clone(),
@@ -88,6 +89,7 @@ impl ConfigManager {
             &fingerprint(preview.after.as_bytes()),
             &entry,
         )?;
+        tracing::info!(server = %server.name, client = %preview.target.client_id, path = %preview.path.display(), backup = %backup.id, "Applied configuration");
         Ok(ApplyResult {
             client_id: preview.target.client_id.clone(),
             path: preview.path.clone(),
@@ -297,67 +299,10 @@ fn external_values(values: &BTreeMap<String, String>) -> BTreeMap<String, String
 fn server_from_entry(
     name: &str,
     entry: &serde_json::Value,
-    client_id: &str,
-    custom: &[CustomAdapter],
+    _client_id: &str,
+    _custom: &[CustomAdapter],
 ) -> Result<Server> {
-    let transport = if let Some(command) = entry.get("command").and_then(|v| v.as_str()) {
-        Transport::Stdio {
-            command: command.into(),
-            args: entry
-                .get("args")
-                .and_then(|v| v.as_array())
-                .map(|args| {
-                    args.iter()
-                        .filter_map(|v| v.as_str().map(Into::into))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            cwd: entry.get("cwd").and_then(|v| v.as_str()).map(Into::into),
-            env: string_map(entry.get("env")),
-        }
-    } else {
-        let url_key = if client_id == "antigravity" {
-            "serverUrl"
-        } else {
-            "url"
-        };
-        let url = entry
-            .get(url_key)
-            .or_else(|| entry.get("url"))
-            .and_then(|v| v.as_str())
-            .context("External entry has neither a command nor a URL")?;
-        let headers = if client_id == "codex" {
-            entry.get("http_headers")
-        } else {
-            entry.get("headers")
-        };
-        Transport::StreamableHttp {
-            url: url.into(),
-            headers: string_map(headers),
-        }
-    };
-    let mut server = Server::new(name, transport);
-    server.enabled = !entry
-        .get("disabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-        && entry
-            .get("enabled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-    let _ = custom;
-    Ok(server)
-}
-
-fn string_map(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
-    value
-        .and_then(|v| v.as_object())
-        .map(|map| {
-            map.iter()
-                .filter_map(|(key, value)| value.as_str().map(|value| (key.clone(), value.into())))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::import::server_from_entry(name, entry, &mut vec![])
 }
 
 fn root_key<'a>(client_id: &str, custom: &'a [CustomAdapter]) -> &'a str {
@@ -440,7 +385,7 @@ fn render_toml(server: &Server, before: &str, value: Option<serde_json::Value>) 
     Ok(document.to_string())
 }
 
-fn toml_value(item: &toml_edit::Item) -> Option<serde_json::Value> {
+pub(crate) fn toml_value(item: &toml_edit::Item) -> Option<serde_json::Value> {
     fn convert(value: &toml_edit::Value) -> serde_json::Value {
         match value {
             toml_edit::Value::String(value) => value.value().clone().into(),

@@ -12,8 +12,8 @@ fn jellyfish() -> Server {
     Server::new(
         "jellyfish",
         Transport::Stdio {
-            command: "/Users/sage/Projects/Project_Management/.venv/bin/python".into(),
-            args: vec!["/Users/sage/Projects/Project_Management/mcp_server.py".into()],
+            command: "/opt/jellyfish/.venv/bin/python".into(),
+            args: vec!["/opt/jellyfish/mcp_server.py".into()],
             cwd: None,
             env: BTreeMap::new(),
         },
@@ -76,14 +76,8 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
         let Transport::Stdio { command, args, .. } = imported.transport else {
             panic!("wrong transport")
         };
-        assert_eq!(
-            command,
-            "/Users/sage/Projects/Project_Management/.venv/bin/python"
-        );
-        assert_eq!(
-            args,
-            ["/Users/sage/Projects/Project_Management/mcp_server.py"]
-        );
+        assert_eq!(command, "/opt/jellyfish/.venv/bin/python");
+        assert_eq!(args, ["/opt/jellyfish/mcp_server.py"]);
         let external_change = if client == "codex" {
             "# external change\n"
         } else {
@@ -111,8 +105,8 @@ fn jellyfish_import_uses_only_custom_fixture_path() {
         r#"{
         "mcpServers": {
             "jellyfish": {
-                "command": "/Users/sage/Projects/Project_Management/.venv/bin/python",
-                "args": ["/Users/sage/Projects/Project_Management/mcp_server.py"]
+                "command": "/opt/jellyfish/.venv/bin/python",
+                "args": ["/opt/jellyfish/mcp_server.py"]
             }
         }
     }"#,

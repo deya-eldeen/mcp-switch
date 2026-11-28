@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AppInfo,
   ApplyResult,
+  AvailableUpdate,
   Backup,
   ClientInfo,
   ClientTarget,
   ConfigPreview,
   ConnectionReport,
   CustomAdapter,
+  ImportPreview,
   GatewayClient,
   GatewayStatus,
   MatrixStatus,
@@ -32,8 +35,8 @@ const mockServers: Server[] = [
     secretFields: [],
     transport: {
       type: "stdio",
-      command: "/Users/sage/Projects/Project_Management/.venv/bin/python",
-      args: ["/Users/sage/Projects/Project_Management/mcp_server.py"],
+      command: "/opt/jellyfish/.venv/bin/python",
+      args: ["/opt/jellyfish/mcp_server.py"],
       env: {},
     },
     createdAt: "2026-11-20T10:00:00Z",
@@ -302,21 +305,22 @@ export const api = {
     if (isTauri) return invoke<ClientInfo[]>("list_clients", { workspace });
     return mockClients;
   },
-  preview: async (serverId: string, targets: ClientTarget[]) => {
-    if (isTauri) return invoke<ConfigPreview[]>("preview_changes", { serverId, targets });
+  /** `enabled: false` previews removing the server from these clients. */
+  preview: async (serverId: string, targets: ClientTarget[], enabled?: boolean) => {
+    if (isTauri) return invoke<ConfigPreview[]>("preview_changes", { serverId, targets, enabled });
     return targets.map((t) => ({
       id: `preview-${t.clientId}`,
       target: t,
       path: mockClients.find((c) => c.id === t.clientId)?.path || `~/.${t.clientId}/config.json`,
       before: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {}\n}`,
-      after: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {\n    "jellyfish": {\n      "command": "/Users/sage/Projects/Project_Management/.venv/bin/python",\n      "args": ["/Users/sage/Projects/Project_Management/mcp_server.py"]\n    }\n  }\n}`,
-      diff: `--- a/${t.clientId}/mcp.json\n+++ b/${t.clientId}/mcp.json\n@@ -2,3 +2,9 @@\n   // User preferences\n   "telemetry": false,\n-  "mcpServers": {}\n+  "mcpServers": {\n+    "jellyfish": {\n+      "command": "/Users/sage/Projects/Project_Management/.venv/bin/python",\n+      "args": [\n+        "/Users/sage/Projects/Project_Management/mcp_server.py"\n+      ]\n+    }\n+  }\n }`,
+      after: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {\n    "jellyfish": {\n      "command": "/opt/jellyfish/.venv/bin/python",\n      "args": ["/opt/jellyfish/mcp_server.py"]\n    }\n  }\n}`,
+      diff: `--- a/${t.clientId}/mcp.json\n+++ b/${t.clientId}/mcp.json\n@@ -2,3 +2,9 @@\n   // User preferences\n   "telemetry": false,\n-  "mcpServers": {}\n+  "mcpServers": {\n+    "jellyfish": {\n+      "command": "/opt/jellyfish/.venv/bin/python",\n+      "args": [\n+        "/opt/jellyfish/mcp_server.py"\n+      ]\n+    }\n+  }\n }`,
       fingerprint: "sha256-mock-hash",
       existed: true,
     }));
   },
-  apply: async (serverId: string, previews: ConfigPreview[]): Promise<ApplyResult[]> => {
-    if (isTauri) return invoke<ApplyResult[]>("apply_changes", { serverId, previews });
+  apply: async (serverId: string, previews: ConfigPreview[], enabled?: boolean): Promise<ApplyResult[]> => {
+    if (isTauri) return invoke<ApplyResult[]>("apply_changes", { serverId, previews, enabled });
     return previews.map((p) => ({
       clientId: p.target.clientId,
       path: p.path,
@@ -354,6 +358,28 @@ export const api = {
   rollback: async (backupId: string) => {
     if (isTauri) return invoke<string>("rollback", { backupId });
     return "Rolled back successfully";
+  },
+  previewImport: async (text: string): Promise<ImportPreview> => {
+    if (isTauri) return invoke<ImportPreview>("preview_import", { text });
+    return mockImportPreview(text);
+  },
+  deleteBackup: async (backupId: string) => {
+    if (isTauri) return invoke<boolean>("delete_backup", { backupId });
+    return true;
+  },
+  appInfo: async (): Promise<AppInfo> => {
+    if (isTauri) return invoke<AppInfo>("app_info");
+    return { version: "0.1.0", logDir: "~/Library/Application Support/dev.MCP-Switch.MCP-Switch/logs", secretsPersistent: true, updaterConfigured: false };
+  },
+  openLogsFolder: async () => {
+    if (isTauri) return invoke<void>("open_logs_folder");
+  },
+  checkForUpdate: async (): Promise<AvailableUpdate | null> => {
+    if (isTauri) return invoke<AvailableUpdate | null>("check_for_update");
+    return null;
+  },
+  installUpdate: async () => {
+    if (isTauri) return invoke<void>("install_update");
   },
   drift: async (serverId: string, clientId: string) => {
     if (isTauri) return invoke<{ clientId: string; path: string; drifted: boolean; configured: boolean; externalEntry?: unknown }>("drift_status", { serverId, clientId });
@@ -502,3 +528,28 @@ export const api = {
     return "Based on the search results, there are two active tickets regarding auth token handling: JLY-104 (token auto-refresh) and JLY-108 (token revocation hook). Would you like to update their status?";
   },
 };
+
+/** Browser-preview stand-in for the Rust importer: handles mcpServers/servers JSON only. */
+function mockImportPreview(text: string): ImportPreview {
+  const parsed = JSON.parse(text) as Record<string, unknown>;
+  const map = (parsed.mcpServers ?? parsed.servers) as Record<string, Record<string, unknown>> | undefined;
+  if (!map) throw new Error("No MCP servers found (browser preview only understands mcpServers/servers)");
+  const now = new Date().toISOString();
+  return {
+    format: parsed.mcpServers ? "mcpServers" : "vsCode",
+    formatLabel: parsed.mcpServers ? "mcpServers config (Claude, Cursor, Copilot, Antigravity, LM Studio…)" : "VS Code mcp.json",
+    candidates: Object.entries(map).map(([name, entry]) => {
+      const existing = mockServers.find((server) => server.name.toLowerCase() === name.toLowerCase());
+      const transport: Server["transport"] = typeof entry.command === "string"
+        ? { type: "stdio", command: entry.command, args: (entry.args as string[]) ?? [], env: (entry.env as Record<string, string>) ?? {} }
+        : { type: "streamableHttp", url: String(entry.url ?? ""), headers: (entry.headers as Record<string, string>) ?? {} };
+      return {
+        server: { id: crypto.randomUUID(), name, enabled: true, description: "", secretFields: [], transport, createdAt: now, updatedAt: now },
+        source: `mcpServers.${name}`,
+        warnings: [],
+        existingId: existing?.id,
+        identical: false,
+      };
+    }),
+  };
+}

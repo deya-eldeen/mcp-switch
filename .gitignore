@@ -6,3 +6,7 @@
 .DS_Store
 /src-tauri/gen/schemas
 /dist-packages
+
+# Local editor MCP config (contains machine-specific paths); see .vscode/mcp.example.json
+.vscode/mcp.json
+/release

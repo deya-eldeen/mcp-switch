@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "example": {
+      "type": "stdio",
+      "command": "/absolute/path/to/python",
+      "args": ["/absolute/path/to/mcp_server.py"]
+    }
+  }
+}

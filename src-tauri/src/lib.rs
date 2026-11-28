@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -9,6 +10,7 @@ use mcp_switch_core::{
     KeyringSecrets, SecretStore, Store,
     config::ConfigManager,
     gateway::RunningGateway,
+    import::{ImportPreview, parse_import},
     model::*,
     ollama::{OllamaClient, ProposedCall},
     paths::PathContext,
@@ -16,7 +18,8 @@ use mcp_switch_core::{
     tester::{self, McpClient},
 };
 use rand::{Rng, distr::Alphanumeric};
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::Mutex;
 
 struct AppState {
@@ -25,6 +28,9 @@ struct AppState {
     secrets: Arc<KeyringSecrets>,
     gateway: Mutex<Option<RunningGateway>>,
     gateway_logs: Arc<Mutex<Vec<String>>>,
+    log_dir: PathBuf,
+    // Flushes buffered log lines when the app exits.
+    _log_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
 }
 
 type CommandResult<T> = Result<T, String>;
@@ -46,6 +52,18 @@ fn save_server(state: State<'_, AppState>, mut server: Server) -> CommandResult<
             .save_server(&mut server, state.secrets.as_ref())
             .map(|_| server),
     )
+}
+
+/// Detects the format of pasted or loaded configuration text and returns the
+/// servers it contains, marked against the library. Nothing is saved.
+#[tauri::command]
+fn preview_import(state: State<'_, AppState>, text: String) -> CommandResult<ImportPreview> {
+    let result = (|| {
+        let mut preview = parse_import(&text)?;
+        preview.mark_conflicts(&state.store.list_servers(None)?);
+        Ok(preview)
+    })();
+    error(result)
 }
 
 #[tauri::command]
@@ -89,17 +107,32 @@ fn manager(state: &AppState) -> ConfigManager {
     ConfigManager::new(state.store.clone(), state.paths.clone())
 }
 
+/// Loads a server, optionally overriding whether it should be present in client
+/// configs (`Some(false)` previews or applies its removal).
+fn server_with_state(
+    state: &AppState,
+    server_id: &str,
+    enabled: Option<bool>,
+) -> anyhow::Result<Server> {
+    let mut server = state
+        .store
+        .get_server(server_id)?
+        .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
+    if let Some(enabled) = enabled {
+        server.enabled = enabled;
+    }
+    Ok(server)
+}
+
 #[tauri::command]
 fn preview_changes(
     state: State<'_, AppState>,
     server_id: String,
     targets: Vec<ClientTarget>,
+    enabled: Option<bool>,
 ) -> CommandResult<Vec<ConfigPreview>> {
     let result = (|| {
-        let server = state
-            .store
-            .get_server(&server_id)?
-            .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
+        let server = server_with_state(&state, &server_id, enabled)?;
         targets
             .iter()
             .map(|target| manager(&state).preview(&server, target.clone()))
@@ -113,12 +146,10 @@ fn apply_changes(
     state: State<'_, AppState>,
     server_id: String,
     previews: Vec<ConfigPreview>,
+    enabled: Option<bool>,
 ) -> CommandResult<Vec<ApplyResult>> {
     let result = (|| {
-        let server = state
-            .store
-            .get_server(&server_id)?
-            .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
+        let server = server_with_state(&state, &server_id, enabled)?;
         Ok(manager(&state).apply_many(&server, &previews))
     })();
     error(result)
@@ -137,6 +168,102 @@ fn rollback(state: State<'_, AppState>, backup_id: String) -> CommandResult<Stri
             .rollback(&backup_id)
             .map(|path| path.to_string_lossy().into_owned()),
     )
+}
+
+#[tauri::command]
+fn delete_backup(state: State<'_, AppState>, backup_id: String) -> CommandResult<bool> {
+    error(state.store.delete_backup(&backup_id))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: String,
+    log_dir: PathBuf,
+    secrets_persistent: bool,
+    updater_configured: bool,
+}
+
+fn updater_configured(app: &AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .is_some_and(|updater| {
+            updater["pubkey"]
+                .as_str()
+                .is_some_and(|key| !key.is_empty())
+                && updater["endpoints"]
+                    .as_array()
+                    .is_some_and(|endpoints| !endpoints.is_empty())
+        })
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        log_dir: state.log_dir.clone(),
+        secrets_persistent: state.secrets.is_persistent(),
+        updater_configured: updater_configured(&app),
+    }
+}
+
+#[tauri::command]
+fn open_logs_folder(state: State<'_, AppState>) -> CommandResult<()> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(&state.log_dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Unable to open {}: {error}", state.log_dir.display()))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AvailableUpdate {
+    version: String,
+    notes: Option<String>,
+}
+
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> CommandResult<Option<AvailableUpdate>> {
+    if !updater_configured(&app) {
+        return Err("Updates are not configured in this build".into());
+    }
+    let update = app
+        .updater()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| format!("Update check failed: {error}"))?;
+    Ok(update.map(|update| AvailableUpdate {
+        version: update.version,
+        notes: update.body,
+    }))
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> CommandResult<()> {
+    let update = app
+        .updater()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| format!("Update check failed: {error}"))?
+        .ok_or("MCP Switch is already up to date")?;
+    tracing::info!(version = %update.version, "Installing update");
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| format!("Update failed: {error}"))?;
+    app.restart()
 }
 
 #[tauri::command]
@@ -212,24 +339,28 @@ fn get_matrix(state: State<'_, AppState>) -> CommandResult<MatrixStatus> {
             let mut server_cells = BTreeMap::new();
             let mut server_drift = BTreeMap::new();
             for client in &clients {
-                let status = cfg_manager.drift(server, &client.id).unwrap_or(DriftStatus {
-                    client_id: client.id.clone(),
-                    configured: false,
-                    drifted: false,
-                    path: client.path.clone(),
-                    external_entry: None,
-                });
+                let status = cfg_manager
+                    .drift(server, &client.id)
+                    .unwrap_or(DriftStatus {
+                        client_id: client.id.clone(),
+                        configured: false,
+                        drifted: false,
+                        path: client.path.clone(),
+                        external_entry: None,
+                    });
                 server_cells.insert(client.id.clone(), status.configured);
                 server_drift.insert(client.id.clone(), status.drifted);
             }
             for adapter in &custom {
-                let status = cfg_manager.drift(server, &adapter.id).unwrap_or(DriftStatus {
-                    client_id: adapter.id.clone(),
-                    configured: false,
-                    drifted: false,
-                    path: adapter.path.clone(),
-                    external_entry: None,
-                });
+                let status = cfg_manager
+                    .drift(server, &adapter.id)
+                    .unwrap_or(DriftStatus {
+                        client_id: adapter.id.clone(),
+                        configured: false,
+                        drifted: false,
+                        path: adapter.path.clone(),
+                        external_entry: None,
+                    });
                 server_cells.insert(adapter.id.clone(), status.configured);
                 server_drift.insert(adapter.id.clone(), status.drifted);
             }
@@ -521,32 +652,94 @@ async fn ollama_follow_up(
     error(output)
 }
 
+/// Logs to a daily-rotated file in the app data directory (7 days kept), plus
+/// stderr in development. `RUST_LOG` overrides the default `info` level.
+fn init_logging(log_dir: &Path) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let appender = std::fs::create_dir_all(log_dir).ok().and_then(|_| {
+        tracing_appender::rolling::Builder::new()
+            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .filename_prefix("mcp-switch")
+            .filename_suffix("log")
+            .max_log_files(7)
+            .build(log_dir)
+            .ok()
+    });
+    let (file_layer, guard) = match appender {
+        Some(appender) => {
+            let (writer, guard) = tracing_appender::non_blocking(appender);
+            (
+                Some(fmt::layer().with_ansi(false).with_writer(writer)),
+                Some(guard),
+            )
+        }
+        None => (None, None),
+    };
+    let stderr_layer = cfg!(debug_assertions).then(|| fmt::layer().with_writer(std::io::stderr));
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(file_layer)
+        .with(stderr_layer)
+        .try_init();
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("panic: {info}");
+        default_hook(info);
+    }));
+    guard
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let directories = directories::ProjectDirs::from("dev", "MCP Switch", "MCP Switch")
         .expect("application data directory");
-    std::fs::create_dir_all(directories.data_local_dir())
-        .expect("create application data directory");
-    let store = Store::open(directories.data_local_dir().join("switch.db")).expect("open database");
+    let data_dir = directories.data_local_dir();
+    let log_dir = data_dir.join("logs");
+    let log_guard = init_logging(&log_dir);
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "MCP Switch starting");
+    std::fs::create_dir_all(data_dir).expect("create application data directory");
+    let store = match Store::open(data_dir.join("switch.db")) {
+        Ok(store) => store,
+        Err(error) => {
+            tracing::error!("Unable to open the database: {error:#}");
+            panic!("Unable to open the database: {error:#}");
+        }
+    };
     let paths = PathContext::from_env().expect("home directory");
+    let secrets = Arc::new(KeyringSecrets::default());
+    if !secrets.is_persistent() {
+        tracing::error!(
+            "No persistent OS credential store is available; secrets will be lost on restart"
+        );
+    }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             store,
             paths,
-            secrets: Arc::new(KeyringSecrets::default()),
+            secrets,
             gateway: Mutex::new(None),
             gateway_logs: Arc::new(Mutex::new(vec![])),
+            log_dir,
+            _log_guard: log_guard,
         })
         .invoke_handler(tauri::generate_handler![
             list_servers,
             save_server,
+            preview_import,
             delete_server,
             set_server_enabled,
             list_clients,
             preview_changes,
             apply_changes,
             list_backups,
+            delete_backup,
             rollback,
+            app_info,
+            open_logs_folder,
+            check_for_update,
+            install_update,
             test_connection,
             call_tool,
             get_matrix,

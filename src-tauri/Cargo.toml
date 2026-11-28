@@ -3,6 +3,11 @@ name = "mcp-switch-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
 
 [lib]
 name = "mcp_switch_desktop_lib"
@@ -19,5 +24,9 @@ rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
+tauri-plugin-updater = "2"
 tokio.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
 uuid.workspace = true

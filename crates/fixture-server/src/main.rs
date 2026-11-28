@@ -59,6 +59,11 @@ impl Fixture {
         (input.a + input.b).to_string()
     }
 
+    #[tool(description = "Exit the server process immediately (simulates a crash)")]
+    async fn exit(&self) -> String {
+        std::process::exit(0)
+    }
+
     #[tool(description = "Sleep for the requested number of milliseconds")]
     async fn sleep(&self, Parameters(input): Parameters<SleepInput>) -> String {
         tokio::time::sleep(Duration::from_millis(input.milliseconds)).await;
@@ -81,6 +86,19 @@ async fn main() -> anyhow::Result<()> {
     }
     match args.mode.as_str() {
         "crash" => std::process::exit(23),
+        "spawn-child" => {
+            // Simulates wrappers like npx/uvx: a child that outlives a naive kill.
+            let mut child = std::process::Command::new(std::env::current_exe()?);
+            child.args(["--mode", "hang"]);
+            match std::env::var_os("FIXTURE_CHILD_PID_FILE") {
+                Some(path) => child.env("FIXTURE_PID_FILE", path),
+                None => child.env_remove("FIXTURE_PID_FILE"),
+            };
+            child.spawn()?;
+            eprintln!("fixture spawned a grandchild and is hanging");
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            return Ok(());
+        }
         "hang" => {
             eprintln!("fixture intentionally hanging before MCP initialization");
             tokio::time::sleep(Duration::from_secs(3600)).await;

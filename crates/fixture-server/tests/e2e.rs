@@ -1,11 +1,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::Path,
     process::Stdio,
     time::Duration,
 };
 
 use mcp_switch_core::{
-    gateway::{RunningGateway, namespaced},
+    gateway::{RestartPolicy, RunningGateway, namespaced},
     model::{Server, Transport},
     tester::McpClient,
 };
@@ -45,6 +46,30 @@ async fn stdio_lists_and_calls_tools() {
     client.close().await.unwrap();
 }
 
+/// Waits for a fixture to report its pid. A cold-started fixture can take
+/// longer than the connect timeout under load, so poll instead of assuming.
+async fn read_pid(path: &Path) -> String {
+    for _ in 0..100 {
+        if let Ok(pid) = std::fs::read_to_string(path)
+            && !pid.trim().is_empty()
+        {
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("fixture never wrote {}", path.display());
+}
+
+async fn assert_exits(pid: &str) {
+    for _ in 0..50 {
+        if !process_exists(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("fixture process {pid} survived timeout");
+}
+
 #[tokio::test]
 async fn timeout_cleans_up_hanging_process() {
     let temporary = tempfile::tempdir().unwrap();
@@ -57,19 +82,42 @@ async fn timeout_cleans_up_hanging_process() {
         "FIXTURE_PID_FILE".into(),
         pid_file.to_string_lossy().into_owned(),
     );
-    let error = match McpClient::connect(&server, Duration::from_millis(500)).await {
+    let error = match McpClient::connect(&server, Duration::from_secs(2)).await {
         Ok(_) => panic!("hanging fixture unexpectedly connected"),
         Err(error) => error,
     };
     assert!(error.to_string().contains("timed out"));
-    let pid = std::fs::read_to_string(pid_file).unwrap();
-    for _ in 0..30 {
-        if !process_exists(&pid) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("hanging fixture process {pid} survived timeout");
+    assert_exits(&read_pid(&pid_file).await).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_cleans_up_grandchild_processes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let pid_file = temporary.path().join("parent.pid");
+    let child_pid_file = temporary.path().join("grandchild.pid");
+    let mut server = fixture(&["--mode", "spawn-child"]);
+    let Transport::Stdio { env, .. } = &mut server.transport else {
+        unreachable!()
+    };
+    env.insert(
+        "FIXTURE_PID_FILE".into(),
+        pid_file.to_string_lossy().into_owned(),
+    );
+    env.insert(
+        "FIXTURE_CHILD_PID_FILE".into(),
+        child_pid_file.to_string_lossy().into_owned(),
+    );
+    // Long enough for both processes to start and write their pid files.
+    assert!(
+        McpClient::connect(&server, Duration::from_secs(3))
+            .await
+            .is_err()
+    );
+    let parent = read_pid(&pid_file).await;
+    let grandchild = read_pid(&child_pid_file).await;
+    assert_exits(&parent).await;
+    assert_exits(&grandchild).await;
 }
 
 #[tokio::test]
@@ -172,6 +220,7 @@ async fn http_forwarding_and_gateway_enforce_access() {
 fn process_exists(pid: &str) -> bool {
     std::process::Command::new("kill")
         .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
@@ -184,4 +233,131 @@ fn process_exists(pid: &str) -> bool {
         .output()
         .unwrap();
     String::from_utf8_lossy(&output.stdout).contains(pid.trim())
+}
+
+fn fast_policy() -> RestartPolicy {
+    RestartPolicy {
+        connect_timeout: Duration::from_secs(10),
+        watch_interval: Duration::from_millis(100),
+        initial_backoff: Duration::from_millis(100),
+        max_backoff: Duration::from_millis(500),
+        ..RestartPolicy::default()
+    }
+}
+
+async fn gateway_client(gateway: &RunningGateway) -> McpClient {
+    let server = Server::new(
+        "gateway",
+        Transport::StreamableHttp {
+            url: format!("http://{}/mcp/test-client", gateway.address),
+            headers: BTreeMap::from([("Authorization".into(), "Bearer test-token".into())]),
+        },
+    );
+    McpClient::connect(&server, Duration::from_secs(5))
+        .await
+        .unwrap()
+}
+
+fn args(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    value.as_object().unwrap().clone()
+}
+
+#[tokio::test]
+async fn gateway_restarts_crashed_upstream() {
+    let mut upstream = fixture(&[]);
+    upstream.name = "crashy".into();
+    let add = namespaced("crashy", "add");
+    let exit = namespaced("crashy", "exit");
+    let gateway = RunningGateway::start_with_policy(
+        "127.0.0.1:0".parse().unwrap(),
+        vec![upstream],
+        vec![(
+            "test-client".into(),
+            "test-token".into(),
+            BTreeSet::from([add.clone(), exit.clone()]),
+        )],
+        fast_policy(),
+    )
+    .await
+    .unwrap();
+    assert!(gateway.running_upstreams().await["crashy"]);
+    let client = gateway_client(&gateway).await;
+    // The upstream exits mid-call, so this call itself fails.
+    let _ = client
+        .call_tool(&exit, serde_json::Map::new(), Duration::from_secs(5))
+        .await;
+    let mut recovered = false;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if client
+            .call_tool(
+                &add,
+                args(serde_json::json!({"a":1,"b":2})),
+                Duration::from_secs(5),
+            )
+            .await
+            .is_ok_and(|result| !result.is_error)
+        {
+            recovered = true;
+            break;
+        }
+    }
+    assert!(recovered, "gateway never restarted the crashed upstream");
+    assert!(gateway.running_upstreams().await["crashy"]);
+    client.close().await.unwrap();
+    gateway.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn slow_upstream_does_not_block_others() {
+    let mut slow = fixture(&[]);
+    slow.name = "slow".into();
+    let mut fast = fixture(&[]);
+    fast.name = "fast".into();
+    let sleep = namespaced("slow", "sleep");
+    let add = namespaced("fast", "add");
+    let gateway = RunningGateway::start_with_policy(
+        "127.0.0.1:0".parse().unwrap(),
+        vec![slow, fast],
+        vec![(
+            "test-client".into(),
+            "test-token".into(),
+            BTreeSet::from([sleep.clone(), add.clone()]),
+        )],
+        fast_policy(),
+    )
+    .await
+    .unwrap();
+    let slow_client = gateway_client(&gateway).await;
+    let fast_client = gateway_client(&gateway).await;
+    let slow_call = tokio::spawn(async move {
+        let result = slow_client
+            .call_tool(
+                &sleep,
+                args(serde_json::json!({"milliseconds": 3000})),
+                Duration::from_secs(10),
+            )
+            .await;
+        slow_client.close().await.unwrap();
+        result
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = std::time::Instant::now();
+    let result = fast_client
+        .call_tool(
+            &add,
+            args(serde_json::json!({"a":2,"b":2})),
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+    assert!(!result.is_error);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "fast call waited {:?} behind the slow upstream",
+        started.elapsed()
+    );
+    assert!(slow_call.await.unwrap().is_ok());
+    fast_client.close().await.unwrap();
+    gateway.stop().await.unwrap();
 }

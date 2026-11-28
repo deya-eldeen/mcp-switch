@@ -12,7 +12,7 @@ use rmcp::{
     model::{CallToolRequestParams, Tool},
     service::RunningService,
     transport::{
-        ConfigureCommandExt, StreamableHttpClientTransport, TokioChildProcess,
+        StreamableHttpClientTransport, TokioChildProcess,
         streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
@@ -27,6 +27,50 @@ pub struct McpClient {
     service: RunningService<RoleClient, ()>,
     stderr: Arc<Mutex<Vec<String>>>,
     stderr_task: Option<JoinHandle<()>>,
+    // Declared last so the group is killed after the service has shut down.
+    _process_group: Option<ProcessGroupGuard>,
+}
+
+/// Kills a stdio server's whole process group when dropped. Servers started
+/// through `npx`, `uvx`, `docker run` or shell wrappers spawn children that
+/// outlive the direct child, so killing only the direct child leaves orphans.
+/// The guard is created as soon as the process is spawned, so it also fires
+/// when a connection attempt times out and its future is dropped.
+struct ProcessGroupGuard {
+    #[cfg(unix)]
+    pgid: i32,
+}
+
+impl ProcessGroupGuard {
+    #[cfg(unix)]
+    fn new(pid: Option<u32>) -> Option<Self> {
+        let pgid = i32::try_from(pid?).ok().filter(|pid| *pid > 0)?;
+        Some(Self { pgid })
+    }
+
+    #[cfg(not(unix))]
+    fn new(_pid: Option<u32>) -> Option<Self> {
+        None
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        // SAFETY: killpg only sends a signal; the group was created for this
+        // server with the server as leader, so it never includes this process.
+        unsafe {
+            libc::killpg(self.pgid, libc::SIGKILL);
+        }
+    }
+}
+
+fn spawnable(command: tokio::process::Command) -> process_wrap::tokio::CommandWrap {
+    let mut wrapped = process_wrap::tokio::CommandWrap::from(command);
+    #[cfg(unix)]
+    wrapped.wrap(process_wrap::tokio::ProcessGroup::leader());
+    wrapped.wrap(process_wrap::tokio::KillOnDrop);
+    wrapped
 }
 
 impl McpClient {
@@ -57,14 +101,18 @@ impl McpClient {
                         );
                     }
                     let mut process = tokio::process::Command::new(command);
-                    process.args(args).envs(env).kill_on_drop(true);
+                    process.args(args).envs(env);
                     if let Some(cwd) = cwd {
                         process.current_dir(cwd);
                     }
-                    let (transport, child_stderr) = TokioChildProcess::builder(process.configure(|_| {})).stderr(Stdio::piped()).spawn()
+                    let (transport, child_stderr) = TokioChildProcess::builder(spawnable(process))
+                        .stderr(Stdio::piped())
+                        .spawn()
                         .map_err(|error| if error.kind() == std::io::ErrorKind::NotFound {
                             anyhow::anyhow!("Executable '{command}' was not found on PATH. Install it or provide an absolute path.")
                         } else { anyhow::Error::from(error) }).context("Unable to launch MCP server")?;
+                    let process_group = ProcessGroupGuard::new(transport.id());
+                    tracing::debug!(server = %server.name, pid = ?transport.id(), "Started stdio MCP server");
                     let stderr_task = child_stderr
                         .map(|output| spawn_stderr(output, stderr.clone(), secrets.clone()));
                     let service = ().serve(transport).await.map_err(|error| anyhow::anyhow!("MCP initialization failed: {error}. Check that the process speaks MCP over stdio and did not exit during startup."))?;
@@ -72,6 +120,7 @@ impl McpClient {
                         service,
                         stderr,
                         stderr_task,
+                        _process_group: process_group,
                     })
                 }
                 Transport::StreamableHttp { url, headers } => {
@@ -96,6 +145,7 @@ impl McpClient {
                         service,
                         stderr,
                         stderr_task: None,
+                        _process_group: None,
                     })
                 }
             }
@@ -144,6 +194,22 @@ impl McpClient {
             is_error: result.is_error.unwrap_or(false),
             content: serde_json::to_value(result)?,
         })
+    }
+
+    /// True once the connection to the server is gone (process exited,
+    /// transport closed, or the service was cancelled).
+    pub fn is_closed(&self) -> bool {
+        self.service.is_closed() || self.service.peer().is_transport_closed()
+    }
+
+    /// Liveness probe using a cheap `tools/list` round trip, which every
+    /// server the gateway proxies must support.
+    pub async fn ping(&self, timeout: Duration) -> Result<()> {
+        tokio::time::timeout(timeout, self.service.list_tools(None))
+            .await
+            .map_err(|_| anyhow::anyhow!("Health check timed out"))?
+            .context("Health check failed")?;
+        Ok(())
     }
 
     pub fn stderr(&self) -> Vec<String> {

@@ -10,8 +10,18 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "MCP Switch", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640 }],
-    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+    "windows": [
+      {
+        "title": "MCP Switch",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    }
   },
   "bundle": {
     "active": true,
@@ -24,5 +34,11 @@
       "icons/128x128.png",
       "icons/128x128@2x.png"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": []
+    }
   }
 }

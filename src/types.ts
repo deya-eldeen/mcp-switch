@@ -48,6 +48,11 @@ export interface CustomAdapter { id: string; name: string; path: string; format:
 export interface GatewayClient { id: string; name: string; tokenReference: string; allowedTools: string[] }
 export interface GatewayStatus { running: boolean; address?: string; upstreams: Record<string, boolean>; logs: string[] }
 export interface ProposedCall { model: string; toolName: string; arguments: unknown; valid: boolean; message: string }
+export type ImportFormat = "mcpServers" | "vsCode" | "vsCodeSettings" | "zed" | "codexToml" | "registry" | "mcpSwitch" | "serverMap" | "singleEntry";
+export interface ImportCandidate { server: Server; source: string; warnings: string[]; error?: string; existingId?: string; identical: boolean }
+export interface ImportPreview { format: ImportFormat; formatLabel: string; candidates: ImportCandidate[] }
+export interface AppInfo { version: string; logDir: string; secretsPersistent: boolean; updaterConfigured: boolean }
+export interface AvailableUpdate { version: string; notes?: string }
 export interface MatrixStatus {
   cells: Record<string, Record<string, boolean>>;
   drift: Record<string, Record<string, boolean>>;

@@ -1,0 +1,33 @@
+name: New client adapter
+description: Request support for another MCP client
+labels: [client-adapter]
+body:
+  - type: input
+    id: client
+    attributes:
+      label: Client name and website
+    validations:
+      required: true
+  - type: textarea
+    id: paths
+    attributes:
+      label: Config file locations
+      description: User-level and workspace-level paths on each OS you know about.
+      placeholder: |
+        macOS: ~/…
+        Windows: %APPDATA%\…
+        Linux: ~/.config/…
+    validations:
+      required: true
+  - type: textarea
+    id: format
+    attributes:
+      label: Config format
+      description: Paste a minimal example with one stdio server and one HTTP server (no secrets).
+      render: jsonc
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Link to the client's MCP documentation

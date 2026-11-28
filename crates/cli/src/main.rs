@@ -1,17 +1,14 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use mcp_switch_core::{
     KeyringSecrets,
     config::ConfigManager,
+    import::parse_import,
     model::{ClientTarget, Scope, Server, Transport},
     paths::PathContext,
-    store::Store,
+    store::{DEFAULT_BACKUPS_PER_FILE, Store},
     tester,
 };
 
@@ -22,18 +19,24 @@ use mcp_switch_core::{
     about = "Manage MCP servers without locking them to one client"
 )]
 struct Cli {
+    /// Use this database instead of the default one shared with the desktop app
     #[arg(long, global = true)]
     database: Option<PathBuf>,
     #[arg(long, global = true, hide = true)]
     home: Option<PathBuf>,
+    /// Print machine-readable JSON
     #[arg(long, global = true)]
     json: bool,
+    /// Log diagnostics to stderr (-v info, -vv debug). RUST_LOG overrides this.
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    verbose: u8,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Add a stdio (--command) or Streamable HTTP (--url) server to the library
     Add {
         name: String,
         #[arg(long)]
@@ -43,13 +46,27 @@ enum Command {
         #[arg(trailing_var_arg = true)]
         args: Vec<String>,
     },
+    /// Import servers from a config file (format detected automatically; `-` reads stdin)
+    Import {
+        file: PathBuf,
+        /// Save the servers (without this, only show what would be imported)
+        #[arg(long)]
+        yes: bool,
+        /// Overwrite library servers that have the same name
+        #[arg(long)]
+        replace: bool,
+    },
+    /// List servers in the library
     List,
+    /// List supported clients and their config file paths
     Clients,
+    /// Connect to a server, initialize MCP and list its tools
     Test {
         name: String,
         #[arg(long, default_value_t = 15)]
         timeout: u64,
     },
+    /// Preview, or with --yes write, a server into client configs
     Apply {
         name: String,
         #[arg(long = "client", required = true)]
@@ -61,14 +78,47 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    Rollback {
-        backup_id: Option<String>,
+    /// Restore a config file from a backup (the newest one if no ID is given)
+    Rollback { backup_id: Option<String> },
+    /// List, delete or prune config backups
+    Backups {
+        #[command(subcommand)]
+        action: Option<BackupAction>,
     },
+}
+
+#[derive(Subcommand)]
+enum BackupAction {
+    /// List backups, newest first
+    List,
+    /// Delete one backup
+    Delete { backup_id: String },
+    /// Keep only the newest backups of each config file
+    Prune {
+        #[arg(long, default_value_t = DEFAULT_BACKUPS_PER_FILE)]
+        keep: usize,
+    },
+}
+
+fn init_logging(verbose: u8) {
+    let default = match verbose {
+        0 => "warn",
+        1 => "info",
+        _ => "debug",
+    };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_target(false)
+        .init();
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    init_logging(cli.verbose);
     let store = Store::open(database_path(cli.database)?)?;
     let paths = cli.home.map_or_else(PathContext::from_env, |home| {
         Ok(PathContext::with_home(home))
@@ -100,6 +150,77 @@ async fn main() -> Result<()> {
             output(cli.json, &server, || {
                 println!("Saved {} ({})", server.name, server.id)
             });
+        }
+        Command::Import { file, yes, replace } => {
+            let text = if file.as_os_str() == "-" {
+                std::io::read_to_string(std::io::stdin()).context("Unable to read stdin")?
+            } else {
+                std::fs::read_to_string(&file)
+                    .with_context(|| format!("Unable to read {}", file.display()))?
+            };
+            let mut preview = parse_import(&text)?;
+            let library = store.list_servers(None)?;
+            preview.mark_conflicts(&library);
+            let mut report = vec![];
+            for candidate in &mut preview.candidates {
+                let action = if let Some(error) = &candidate.error {
+                    format!("skip: {error}")
+                } else if candidate.existing_id.is_some() && candidate.identical && !replace {
+                    "skip: already in the library".into()
+                } else if candidate.existing_id.is_some() && !replace {
+                    "skip: name in use (use --replace to overwrite)".into()
+                } else if !yes {
+                    if candidate.existing_id.is_some() {
+                        "would replace"
+                    } else {
+                        "would add"
+                    }
+                    .into()
+                } else {
+                    let mut server = candidate.server.clone();
+                    let replacing = candidate.existing_id.clone();
+                    if let Some(id) = &replacing
+                        && let Some(existing) = library.iter().find(|s| &s.id == id)
+                    {
+                        server.id = existing.id.clone();
+                        server.created_at = existing.created_at;
+                    }
+                    store.save_server(&mut server, &secrets)?;
+                    candidate.server = server;
+                    if replacing.is_some() {
+                        "replaced"
+                    } else {
+                        "added"
+                    }
+                    .into()
+                };
+                report.push(serde_json::json!({
+                    "name": candidate.server.name,
+                    "source": candidate.source,
+                    "action": action,
+                    "warnings": candidate.warnings,
+                }));
+            }
+            output(
+                cli.json,
+                &serde_json::json!({"format": preview.format, "servers": report}),
+                || {
+                    println!("Detected: {}", preview.format_label);
+                    for line in &report {
+                        println!(
+                            "  {:<24} {}",
+                            line["name"].as_str().unwrap_or(""),
+                            line["action"].as_str().unwrap_or("")
+                        );
+                        for warning in line["warnings"].as_array().into_iter().flatten() {
+                            println!("      ! {}", warning.as_str().unwrap_or(""));
+                        }
+                    }
+                    if !yes {
+                        println!("\nPreview only. Re-run with --yes to save to the library.");
+                    }
+                },
+            );
         }
         Command::List => {
             let servers = store.list_servers(None)?;
@@ -236,6 +357,41 @@ async fn main() -> Result<()> {
                 || println!("Rolled back {} from backup {id}", path.display()),
             );
         }
+        Command::Backups { action } => match action.unwrap_or(BackupAction::List) {
+            BackupAction::List => {
+                let backups = store.list_backups()?;
+                output(cli.json, &backups, || {
+                    if backups.is_empty() {
+                        println!(
+                            "No backups yet. They are created whenever a config file is written."
+                        );
+                    }
+                    for backup in &backups {
+                        println!(
+                            "{}  {}  {:<16} {}",
+                            backup.id,
+                            backup.created_at.format("%Y-%m-%d %H:%M:%S"),
+                            backup.client_id,
+                            backup.path.display()
+                        );
+                    }
+                });
+            }
+            BackupAction::Delete { backup_id } => {
+                if !store.delete_backup(&backup_id)? {
+                    anyhow::bail!("Backup {backup_id} was not found");
+                }
+                output(cli.json, &serde_json::json!({"deleted": backup_id}), || {
+                    println!("Deleted backup {backup_id}")
+                });
+            }
+            BackupAction::Prune { keep } => {
+                let pruned = store.prune_backups(keep.max(1))?;
+                output(cli.json, &serde_json::json!({"pruned": pruned}), || {
+                    println!("Deleted {pruned} old backups")
+                });
+            }
+        },
     }
     Ok(())
 }
@@ -264,9 +420,4 @@ fn database_path(path: Option<PathBuf>) -> Result<PathBuf> {
     let directories = directories::ProjectDirs::from("dev", "MCP Switch", "MCP Switch")
         .context("Unable to locate application data")?;
     Ok(directories.data_local_dir().join("switch.db"))
-}
-
-#[allow(dead_code)]
-fn allowlist(values: &[String]) -> BTreeSet<String> {
-    values.iter().cloned().collect()
 }

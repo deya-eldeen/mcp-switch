@@ -1,5 +1,6 @@
 pub mod config;
 pub mod gateway;
+pub mod import;
 pub mod model;
 pub mod ollama;
 pub mod paths;

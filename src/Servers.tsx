@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import ImportServers from "./ImportServers";
 import type { ClientInfo, ClientTarget, ConfigPreview, ConnectionReport, RegistryEntry, Schema, Server, Tool } from "./types";
 import { emptyServer } from "./types";
 
@@ -9,6 +10,7 @@ export default function Servers({ servers, reload, onError }: Props) {
   const [selected, setSelected] = useState<string>();
   const [editing, setEditing] = useState<Server>();
   const [registry, setRegistry] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [preview, setPreview] = useState<Server>();
   const [inspector, setInspector] = useState<Server>();
   const [report, setReport] = useState<ConnectionReport>();
@@ -22,6 +24,8 @@ export default function Servers({ servers, reload, onError }: Props) {
     if (view === "preview") setPreview(current);
     else if (view === "inspector") setInspector(current);
     else if (view === "report") void test(current);
+    // Deep links (?view=) open once per selected server, not on every re-render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id]);
 
   async function test(server: Server) {
@@ -32,12 +36,12 @@ export default function Servers({ servers, reload, onError }: Props) {
   }
 
   return <section className="page">
-    <header className="page-header"><div><p className="eyebrow">YOUR LIBRARY</p><h1>Servers</h1><p>One definition, every MCP client.</p></div><div className="header-actions"><button className="button secondary" onClick={() => setRegistry(true)}>Import registry</button><button className="button primary" onClick={() => setEditing(emptyServer())}>Add server</button></div></header>
+    <header className="page-header"><div><p className="eyebrow">YOUR LIBRARY</p><h1>Servers</h1><p>One definition, every MCP client.</p></div><div className="header-actions"><button className="button secondary" onClick={() => setImporting(true)}>Import config</button><button className="button secondary" onClick={() => setRegistry(true)}>Import registry</button><button className="button primary" onClick={() => setEditing(emptyServer())}>Add server</button></div></header>
     <div className="workflow"><span>1&nbsp; Add or import</span><i /><span>2&nbsp; Test connection</span><i /><span>3&nbsp; Preview changes</span><i /><span>4&nbsp; Apply</span></div>
     <div className="server-layout">
       <div className="server-list panel">
         <input className="search" placeholder="Search servers…" value={query} onChange={event => { setQuery(event.target.value); void reload(event.target.value); }} />
-        {servers.length === 0 && <div className="empty"><strong>Start your library</strong><p>Add a command or import a registry draft. Nothing is applied automatically.</p></div>}
+        {servers.length === 0 && <div className="empty"><strong>Start your library</strong><p>Add a command, import a config file from another client, or import a registry draft. Nothing is applied automatically.</p></div>}
         {servers.map(server => <button className={current?.id === server.id ? "server-row selected" : "server-row"} key={server.id} onClick={() => { setSelected(server.id); setReport(undefined); }}>
           <span className={server.enabled ? "server-icon enabled" : "server-icon"}>{server.name.slice(0, 1).toUpperCase()}</span>
           <span><strong>{server.name}</strong><small>{server.transport.type === "stdio" ? server.transport.command : server.transport.url}</small></span>
@@ -57,6 +61,7 @@ export default function Servers({ servers, reload, onError }: Props) {
         <div className="detail-footer"><button className="text-button" onClick={() => void api.setEnabled(current.id, !current.enabled).then(() => reload()).catch(reason => onError(String(reason)))}>{current.enabled ? "Disable" : "Enable"}</button><button className="text-button danger" onClick={() => { if (confirm(`Delete ${current.name} from the library? Client files are not changed.`)) void api.deleteServer(current.id).then(() => reload()).catch(reason => onError(String(reason))); }}>Delete</button></div>
       </div> : <div className="panel empty detail-empty"><strong>No server selected</strong></div>}
     </div>
+    {importing && <ImportServers library={servers} onClose={() => setImporting(false)} onError={onError} onImported={async imported => { setImporting(false); await reload(); setSelected(imported[0]?.id); }} />}
     {editing && <Editor initial={editing} onClose={() => setEditing(undefined)} onError={onError} onSaved={async saved => { await reload(); setSelected(saved.id); setEditing(undefined); }} />}
     {registry && <Registry onClose={() => setRegistry(false)} onError={onError} onDraft={draft => { setRegistry(false); setEditing(draft); }} />}
     {preview && <Preview server={preview} onClose={() => setPreview(undefined)} onError={onError} />}

@@ -105,15 +105,18 @@ export default function Switch({ servers, reload, onError }: Props) {
     }));
     try {
       setBusyCell(`row:${server.id}`);
-      const serverCandidate = { ...server, enabled: enableAll };
-      const previews = await api.preview(serverCandidate.id, targets);
-      const results = await api.apply(serverCandidate.id, previews);
+      const previews = await api.preview(server.id, targets, enableAll);
+      const results = await api.apply(server.id, previews, enableAll);
       const successful = results.filter((r) => r.success).length;
+      const failed = results.filter((r) => !r.success);
       showToast(
         enableAll
           ? `Enabled ${server.name} across ${successful} providers`
           : `Removed ${server.name} across ${successful} providers`
       );
+      if (failed.length > 0) {
+        onError(failed.map((r) => `${r.clientId}: ${r.error ?? "failed"}`).join("\n"));
+      }
       await loadData();
     } catch (reason) {
       onError(String(reason));
@@ -125,11 +128,11 @@ export default function Switch({ servers, reload, onError }: Props) {
   const handlePreview = async (server: Server, client: ClientInfo) => {
     try {
       const currentVal = Boolean(matrix.cells[server.id]?.[client.id]);
-      const nextVal = !currentVal;
-      const serverCandidate = { ...server, enabled: nextVal };
-      const previews = await api.preview(serverCandidate.id, [
-        { clientId: client.id, scope: "user", profileId: client.profileId },
-      ]);
+      const previews = await api.preview(
+        server.id,
+        [{ clientId: client.id, scope: "user", profileId: client.profileId }],
+        !currentVal,
+      );
       if (previews[0]) {
         setPreviewModal({ server, client, preview: previews[0] });
       }
@@ -303,6 +306,7 @@ export default function Switch({ servers, reload, onError }: Props) {
                                 type="button"
                                 role="switch"
                                 aria-checked={isConfigured}
+                                aria-label={`${server.name} for ${client.name}`}
                                 disabled={isBusy}
                                 className={`switch-toggle ${isConfigured ? "on" : "off"} ${
                                   isBusy ? "loading" : ""
@@ -327,6 +331,7 @@ export default function Switch({ servers, reload, onError }: Props) {
                               )}
                               <button
                                 className="cell-diff-btn"
+                                aria-label="diff"
                                 onClick={() => void handlePreview(server, client)}
                                 title="Inspect per-client diff"
                               >

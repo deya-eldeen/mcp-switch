@@ -38,68 +38,101 @@ Provide clients with a single stable loopback URL (`http://127.0.0.1:8787/mcp/{c
 
 - **Interactive Switch Matrix**: Matrix grid with servers as rows and AI providers as columns for single-click toggling
 - Stdio and Streamable HTTP servers, structured/raw editors, official or compatible registry drafts
+- **Import from any config:** paste or choose a file and the format is detected automatically: `mcpServers` (Claude, Cursor, Copilot, Antigravity, LM Studio), VS Code `mcp.json`/`settings.json`, Zed, Codex TOML, MCP registry `server.json`, or a single entry. Secret-looking values go to the OS credential store
 - Codex, Claude Code/Desktop, Antigravity, Copilot, VS Code profiles, Cursor, LM Studio, and custom adapters
 - Comment-preserving JSONC/TOML edits, per-client diffs, external-change checks, atomic writes, backups, drift, and rollback
 - Official `rmcp` initialization, tool listing/calling, redacted stderr, timeout cleanup, and schema-driven inspector
-- Axum + `rmcp` loopback gateway, distinct OS-stored bearer tokens, namespaced tools, and list/call allowlists
+- Axum + `rmcp` loopback gateway with per-client bearer tokens, namespaced tools, list/call allowlists, and automatic upstream restarts
+- Secrets and tokens kept in the OS credential store (Keychain, Credential Manager, Secret Service), never in the database
 - Bounded Ollama proposal → validation → explicit approval → result/follow-up workflow
 
-The Tauri-independent core is in `crates/core`; both `src-tauri` and `crates/cli` consume it. Configuration paths and documentation sources are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+## Supported clients
 
-## Local development
+| Client | User config | Workspace config |
+|---|---|---|
+| Codex | `~/.codex/config.toml` | `.codex/config.toml` |
+| Claude Code | `~/.claude.json` | `.mcp.json` |
+| Claude Desktop | `claude_desktop_config.json` in the OS app-data folder | — |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` |
+| GitHub Copilot | `~/.copilot/mcp-config.json` | `.mcp.json` |
+| VS Code (incl. profiles) | `Code/User/mcp.json` in the OS app-data folder | `.vscode/mcp.json` |
+| Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
+| LM Studio | `~/.lmstudio/mcp.json` | — |
 
-Requirements: Rust 1.90+, Node.js 22+, and the [Tauri 2 platform prerequisites](https://tauri.app/start/prerequisites/).
+Environment overrides, per-OS paths and vendor sources are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Any other JSON, JSONC or TOML file can be targeted with a custom adapter.
+
+## Install
+
+Download the desktop app or the standalone CLI for your platform from the project's **Releases** page. Each release lists SHA-256 checksums in `SHA256SUMS` and carries GitHub build provenance, which you can check with `gh attestation verify <file> --repo <owner>/<repo>`.
+
+| Platform | Desktop app | CLI archive |
+|---|---|---|
+| macOS (Apple silicon, Intel) | `.dmg` | `mcp-switch-cli_<version>_<target>.tar.gz` |
+| Linux (x64, arm64) | `.AppImage`, `.deb` | `mcp-switch-cli_<version>_<target>.tar.gz` |
+| Windows (x64) | `-setup.exe`, `.msi` (not code-signed yet) | `mcp-switch-cli_<version>_x86_64-pc-windows-msvc.tar.gz` |
+
+The macOS and Linux desktop apps update themselves when a signed update is published; see **About** in the app.
+
+To build the CLI from source instead:
+
+```bash
+cargo install --locked --git <repository-url> mcp-switch
+```
+
+On Linux, secrets are stored through the Secret Service API, so a provider such as GNOME Keyring or KWallet must be running. The app shows a warning if none is available.
+
+## CLI
+
+The CLI shares its library and backups with the desktop app.
+
+```bash
+mcp-switch add jellyfish --command /absolute/python -- /absolute/mcp_server.py
+mcp-switch add docs --url https://example.com/mcp
+mcp-switch import ~/.cursor/mcp.json                               # preview what would be imported
+mcp-switch import ~/.cursor/mcp.json --yes                         # save (add --replace to overwrite same-named servers)
+mcp-switch list
+mcp-switch clients
+mcp-switch test jellyfish
+mcp-switch apply jellyfish --client cursor --client codex          # preview only
+mcp-switch apply jellyfish --client cursor --yes                   # write
+mcp-switch backups                                                 # list, newest first
+mcp-switch rollback [BACKUP_ID]                                    # newest backup if omitted
+mcp-switch backups prune --keep 10
+```
+
+Add `--workspace /absolute/project` to target workspace scope, `--json` for machine-readable output, and `-v`/`-vv` for diagnostics. Without `--yes`, `apply` only previews.
+
+## Where data lives
+
+- **Library, apply history and backups:** the OS application-data folder (for example `~/Library/Application Support/dev.MCP-Switch.MCP-Switch` on macOS). The newest 20 backups of each config file are kept.
+- **Secrets and gateway tokens:** the OS credential store.
+- **Logs:** a `logs` folder next to the database, rotated daily and kept for 7 days. Open it from **About → Open logs folder**.
+
+## Development
+
+Requirements: Rust 1.90+, Node.js 22+, and the [Tauri 2 platform prerequisites](https://tauri.app/start/prerequisites/). On Linux also install `libdbus-1-dev` and `pkg-config`.
 
 ```bash
 npm ci
-cargo build --workspace
-npm run dev                 # web UI type-check and Vite development server
 npm run tauri dev           # desktop app
 cargo run -p mcp-switch -- --help
 ```
 
-Checks:
+Checks (CI runs the same on macOS, Windows and Linux):
 
 ```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm run lint
 npm test
 npm run build
-cargo test --workspace
-cargo clippy --workspace -- -D warnings
 ```
 
-The deterministic fixture binary supports stdio and `--http 127.0.0.1:PORT`; `--mode hang` and `--mode crash` exercise failure handling. Tests use temporary homes and fixture files only, including the JellyFish example. They do not read or write real client configuration.
+The Tauri-independent core is in `crates/core`; both `src-tauri` and `crates/cli` use it. The deterministic fixture server in `crates/fixture-server` supports stdio and `--http 127.0.0.1:PORT`, plus `--mode hang`, `--mode crash` and `--mode spawn-child` for failure handling. Tests use temporary homes and fixture files only; they never read or write real client configuration.
 
-## CLI examples
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout and how to add a client adapter, [docs/RELEASING.md](docs/RELEASING.md) for releases and signing, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
-```bash
-cargo run -p mcp-switch -- add jellyfish --command /absolute/python -- /absolute/mcp_server.py
-cargo run -p mcp-switch -- list
-cargo run -p mcp-switch -- clients
-cargo run -p mcp-switch -- test jellyfish
-cargo run -p mcp-switch -- apply jellyfish --client cursor --client codex --dry-run
-cargo run -p mcp-switch -- apply jellyfish --client cursor --yes
-cargo run -p mcp-switch -- rollback BACKUP_ID
-```
+## License
 
-Add `--workspace /absolute/project` to explicitly select workspace scope. `--json` is available for automation. Without `--yes`, `apply` is preview-only.
-
-## Packages
-
-```bash
-npm run tauri build
-# explicit targets
-npm run tauri -- build --target aarch64-apple-darwin
-npm run tauri -- build --target x86_64-apple-darwin
-```
-
-Packages are written below:
-
-- macOS: `target/<target>/release/bundle/dmg/*.dmg` and `bundle/macos/*.app`
-- Windows: `target/<target>/release/bundle/nsis/*.exe` and `bundle/msi/*.msi`
-- Linux: `target/<target>/release/bundle/appimage/*.AppImage` and `bundle/deb/*.deb`
-
-CI builds all requested platforms; see [release and optional Apple signing](docs/RELEASING.md). Local packages are unsigned and not notarized unless a local signing identity and the separate notarization steps are explicitly used.
-
-## Verification status
-
-See the final verification report supplied with this source snapshot. The test matrix covers config apply/rollback for every built-in adapter, stale writes, partial apply, isolated JellyFish import, stdio startup/list/call, timeout process cleanup, Streamable HTTP forwarding, gateway health, and tool access enforcement. Windows and Linux verification is delegated to their native CI runners; a macOS-only local build is not evidence that those packages were produced or signed.
+[MIT](LICENSE)

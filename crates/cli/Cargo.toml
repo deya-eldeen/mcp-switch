@@ -3,6 +3,12 @@ name = "mcp-switch"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme = "../../README.md"
+publish = false
+rust-version.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [[bin]]
 name = "mcp-switch"
@@ -16,3 +22,8 @@ mcp-switch-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
