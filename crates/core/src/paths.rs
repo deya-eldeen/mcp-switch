@@ -7,6 +7,19 @@ use anyhow::{Context, Result};
 
 use crate::model::{ClientInfo, ClientTarget, ConfigFormat, CustomAdapter, Scope};
 
+/// Ids of the clients MCP Switch supports out of the box. Custom adapters
+/// cannot reuse them.
+pub const BUILTIN_CLIENTS: &[&str] = &[
+    "codex",
+    "claude-code",
+    "claude-desktop",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "lm-studio",
+    "vscode",
+];
+
 #[derive(Debug, Clone)]
 pub struct PathContext {
     pub home: PathBuf,
@@ -210,6 +223,7 @@ impl PathContext {
 
     pub fn path_for(&self, target: &ClientTarget, custom: &[CustomAdapter]) -> Result<PathBuf> {
         if target.scope == Scope::User
+            && !BUILTIN_CLIENTS.contains(&target.client_id.as_str())
             && let Some(adapter) = custom.iter().find(|item| item.id == target.client_id)
         {
             return Ok(adapter.path.clone());
@@ -301,8 +315,12 @@ impl PathContext {
 }
 
 fn workspace(target: &ClientTarget) -> Result<&Path> {
-    target
+    let workspace = target
         .workspace
         .as_deref()
-        .context("Workspace scope requires an explicit workspace path")
+        .context("Workspace scope requires an explicit workspace path")?;
+    if !workspace.is_absolute() {
+        anyhow::bail!("The workspace path must be absolute");
+    }
+    Ok(workspace)
 }

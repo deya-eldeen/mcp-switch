@@ -49,14 +49,31 @@ impl ConfigManager {
         })
     }
 
+    /// Writes the change described by `preview`. The preview may come from an
+    /// untrusted caller (the webview), so only its target and fingerprint are
+    /// used: the path and content are re-derived here, and the write is refused
+    /// unless they match what was previewed.
     pub fn apply(&self, server: &Server, preview: &ConfigPreview) -> Result<ApplyResult> {
-        let current = read_optional(&preview.path)?;
-        let actual = fingerprint(current.as_deref().unwrap_or(b""));
-        if actual != preview.fingerprint {
+        let rendered = self.preview(server, preview.target.clone())?;
+        if rendered.path != preview.path {
+            bail!(
+                "The preview targets {} but this client's configuration is {}; no file was written.",
+                preview.path.display(),
+                rendered.path.display()
+            );
+        }
+        if rendered.fingerprint != preview.fingerprint {
             bail!(
                 "Configuration changed after preview. Review the drift and generate a new preview; no file was written."
             );
         }
+        if rendered.after != preview.after {
+            bail!(
+                "The previewed change no longer matches this server's configuration. Generate a new preview; no file was written."
+            );
+        }
+        let preview = &rendered;
+        let current = read_optional(&preview.path)?;
         let backup = self.store.create_backup(
             &preview.target.client_id,
             &preview.path,

@@ -419,5 +419,8 @@ fn database_path(path: Option<PathBuf>) -> Result<PathBuf> {
     }
     let directories = directories::ProjectDirs::from("dev", "MCP Switch", "MCP Switch")
         .context("Unable to locate application data")?;
-    Ok(directories.data_local_dir().join("switch.db"))
+    let data_dir = directories.data_local_dir();
+    std::fs::create_dir_all(data_dir)?;
+    mcp_switch_core::store::make_private(data_dir)?;
+    Ok(data_dir.join("switch.db"))
 }

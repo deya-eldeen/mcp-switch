@@ -291,6 +291,30 @@ fn entry_candidate(name: &str, entry: &Value, source: String) -> ImportCandidate
 fn candidate(mut server: Server, source: String) -> ImportCandidate {
     let mut warnings = vec![];
     server.secret_fields = detect_secrets(&server.transport);
+    // A `secret://` value names an entry in some MCP Switch credential store.
+    // Keeping it would let a shared file make this installation resolve one of
+    // its own secrets for the imported server, so the value is dropped.
+    let (prefix, values) = match &mut server.transport {
+        Transport::Stdio { env, .. } => ("env", env),
+        Transport::StreamableHttp { headers, .. } => ("header", headers),
+    };
+    let mut stripped = vec![];
+    for (key, value) in values.iter_mut() {
+        if value.starts_with("secret://") {
+            value.clear();
+            stripped.push(key.clone());
+            server.secret_fields.insert(format!("{prefix}:{key}"));
+        }
+    }
+    if !stripped.is_empty() {
+        warnings.push(format!(
+            "{} referred to a credential stored by an MCP Switch installation and was not imported; enter the value again",
+            stripped.join(", ")
+        ));
+    }
+    if let Some(warning) = server.plaintext_credentials_warning() {
+        warnings.push(warning);
+    }
     for value in transport_values(&server.transport) {
         if value.contains("${") {
             warnings.push(format!(
@@ -453,9 +477,8 @@ fn string_list(value: Option<&Value>, warnings: &mut Vec<String>) -> Vec<String>
         .collect()
 }
 
-/// Env vars and headers whose names suggest credentials are stored in the
-/// OS credential store instead of the database when the server is saved.
-pub fn detect_secrets(transport: &Transport) -> BTreeSet<String> {
+/// Whether an env var or header name suggests it holds a credential.
+pub fn looks_like_secret(name: &str) -> bool {
     const MARKERS: &[&str] = &[
         "TOKEN",
         "SECRET",
@@ -470,10 +493,14 @@ pub fn detect_secrets(transport: &Transport) -> BTreeSet<String> {
         "COOKIE",
         "SESSION",
     ];
-    let looks_secret = |name: &str| {
-        let upper = name.to_ascii_uppercase().replace('-', "_");
-        upper.ends_with("_KEY") || upper == "KEY" || MARKERS.iter().any(|m| upper.contains(m))
-    };
+    let upper = name.to_ascii_uppercase().replace('-', "_");
+    upper.ends_with("_KEY") || upper == "KEY" || MARKERS.iter().any(|m| upper.contains(m))
+}
+
+/// Env vars and headers whose names suggest credentials are stored in the
+/// OS credential store instead of the database when the server is saved.
+pub fn detect_secrets(transport: &Transport) -> BTreeSet<String> {
+    let looks_secret = looks_like_secret;
     match transport {
         Transport::Stdio { env, .. } => env
             .iter()
@@ -570,17 +597,7 @@ fn mcp_switch_servers(items: &[Value]) -> Vec<ImportCandidate> {
             server.created_at = fresh.created_at;
             server.updated_at = fresh.updated_at;
             server.last_test_passed_at = None;
-            let mut candidate = candidate(server, source);
-            if transport_values(&candidate.server.transport)
-                .iter()
-                .any(|value| value.starts_with("secret://"))
-            {
-                candidate.warnings.push(
-                    "Contains secret references from another installation; re-enter those values"
-                        .into(),
-                );
-            }
-            candidate
+            candidate(server, source)
         })
         .collect()
 }
@@ -643,9 +660,9 @@ mod tests {
             r#"{
               // Claude Desktop
               "mcpServers": {
-                "jellyfish": {
-                  "command": "/opt/jellyfish/.venv/bin/python",
-                  "args": ["/opt/jellyfish/mcp_server.py"],
+                "notes": {
+                  "command": "/opt/notes/.venv/bin/python",
+                  "args": ["/opt/notes/mcp_server.py"],
                 },
                 "github": {
                   "command": "npx",
@@ -665,11 +682,11 @@ mod tests {
             .iter()
             .map(|c| c.server.name.as_str())
             .collect();
-        assert_eq!(names, ["docs", "github", "jellyfish", "off"]);
-        let jellyfish = named(&preview, "jellyfish");
-        assert_eq!(stdio(jellyfish).0, "/opt/jellyfish/.venv/bin/python");
-        assert_eq!(stdio(jellyfish).1, ["/opt/jellyfish/mcp_server.py"]);
-        assert!(jellyfish.error.is_none());
+        assert_eq!(names, ["docs", "github", "notes", "off"]);
+        let notes = named(&preview, "notes");
+        assert_eq!(stdio(notes).0, "/opt/notes/.venv/bin/python");
+        assert_eq!(stdio(notes).1, ["/opt/notes/mcp_server.py"]);
+        assert!(notes.error.is_none());
         let github = named(&preview, "github");
         assert_eq!(
             github.server.secret_fields,
@@ -734,7 +751,7 @@ mod tests {
             r#"
 model = "gpt-5"
 
-[mcp_servers.jellyfish]
+[mcp_servers.notes]
 command = "/opt/python"
 args = ["/opt/mcp_server.py"]
 env = { API_TOKEN = "t" }
@@ -810,6 +827,40 @@ bearer_token_env_var = "REMOTE_TOKEN"
         assert_eq!(format, ImportFormat::McpSwitch);
         assert_ne!(candidate.server.id, original.id);
         assert_eq!(candidate.server.transport, original.transport);
+    }
+
+    #[test]
+    fn secret_references_are_never_imported() {
+        let (_, candidate) = only(
+            r#"{"mcpServers": {"x": {"command": "/bin/x", "env": {
+                "STOLEN": "secret://gateway/0b7e/token", "PLAIN": "ok"}}}}"#,
+        );
+        let env = stdio(&candidate).2;
+        assert_eq!(env["STOLEN"], "");
+        assert_eq!(env["PLAIN"], "ok");
+        assert!(candidate.server.secret_fields.contains("env:STOLEN"));
+        assert!(
+            candidate.warnings.iter().any(|w| w.contains("STOLEN")),
+            "{:?}",
+            candidate.warnings
+        );
+
+        let exported = r#"[{"name": "remote", "transport": {"type": "streamableHttp",
+            "url": "https://r.test/mcp", "headers": {"Authorization": "secret://other-id/header/Authorization"}}}]"#;
+        let (_, candidate) = only(exported);
+        assert_eq!(http(&candidate).1["Authorization"], "");
+    }
+
+    #[test]
+    fn warns_about_credentials_over_plain_http() {
+        let (_, remote) = only(
+            r#"{"mcpServers": {"r": {"url": "http://mcp.example.com/mcp", "headers": {"X-Api-Key": "k"}}}}"#,
+        );
+        assert!(remote.warnings.iter().any(|w| w.contains("unencrypted")));
+        let (_, local) = only(
+            r#"{"mcpServers": {"l": {"url": "http://127.0.0.1:8080/mcp", "headers": {"X-Api-Key": "k"}}}}"#,
+        );
+        assert!(!local.warnings.iter().any(|w| w.contains("unencrypted")));
     }
 
     #[test]

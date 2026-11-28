@@ -319,15 +319,15 @@ mod tests {
         let output = patch_server(
             source,
             "servers",
-            "jellyfish",
+            "notes",
             Some(serde_json::json!({"command":"python","args":["mcp_server.py"]})),
         )
         .unwrap();
         assert!(output.contains("// keep this"));
         assert!(output.contains("/* existing */"));
         assert!(output.contains("\"other\""));
-        assert!(output.contains("\"jellyfish\""));
-        let removed = patch_server(&output, "servers", "jellyfish", None).unwrap();
+        assert!(output.contains("\"notes\""));
+        let removed = patch_server(&output, "servers", "notes", None).unwrap();
         assert_eq!(removed, source);
     }
 }

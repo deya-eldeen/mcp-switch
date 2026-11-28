@@ -82,7 +82,9 @@ async fn timeout_cleans_up_hanging_process() {
         "FIXTURE_PID_FILE".into(),
         pid_file.to_string_lossy().into_owned(),
     );
-    let error = match McpClient::connect(&server, Duration::from_secs(2)).await {
+    // Generous: the first process spawned by a test binary can take seconds
+    // on macOS, and the fixture must get far enough to write its pid.
+    let error = match McpClient::connect(&server, Duration::from_secs(5)).await {
         Ok(_) => panic!("hanging fixture unexpectedly connected"),
         Err(error) => error,
     };
@@ -178,6 +180,27 @@ async fn http_forwarding_and_gateway_enforce_access() {
         .await
         .unwrap();
     assert_eq!(health["ok"], true);
+    assert!(
+        health.get("upstreams").is_none(),
+        "health must not list upstreams"
+    );
+    // DNS rebinding: a foreign Host or Origin is refused before authentication.
+    let mcp_url = format!("http://{}/mcp/test-client", gateway.address);
+    for (header, value) in [
+        ("host", "attacker.example".to_string()),
+        ("origin", "https://attacker.example".to_string()),
+    ] {
+        let status = reqwest::Client::new()
+            .post(&mcp_url)
+            .header("authorization", "Bearer test-token")
+            .header(header, value)
+            .body("{}")
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{header}");
+    }
     let gateway_server = Server::new(
         "gateway",
         Transport::StreamableHttp {
@@ -211,9 +234,33 @@ async fn http_forwarding_and_gateway_enforce_access() {
             .await
             .is_err()
     );
-    client.close().await.unwrap();
+    // Revoking a client cuts off its existing session and new connections.
+    assert!(gateway.revoke("test-client"));
+    assert!(client.list_tools(Duration::from_secs(5)).await.is_err());
+    assert!(
+        McpClient::connect(&gateway_server, Duration::from_secs(5))
+            .await
+            .is_err()
+    );
+    let _ = client.close().await;
     gateway.stop().await.unwrap();
     child.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn gateway_refuses_colliding_tool_prefixes() {
+    let mut first = fixture(&[]);
+    first.name = "my server".into();
+    let mut second = fixture(&[]);
+    second.name = "my_server".into();
+    let error = RunningGateway::start("127.0.0.1:0".parse().unwrap(), vec![first, second], vec![])
+        .await
+        .err()
+        .expect("colliding prefixes were accepted");
+    assert!(
+        error.to_string().contains("same gateway tool prefix"),
+        "{error}"
+    );
 }
 
 #[cfg(unix)]

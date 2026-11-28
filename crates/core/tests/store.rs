@@ -248,3 +248,124 @@ fn env_secrets_round_trip_and_missing_secrets_are_reported() {
     let error = store.resolve_server(&stored, &empty).unwrap_err();
     assert!(error.to_string().contains("not available"), "{error}");
 }
+
+fn with_env(name: &str, env: &[(&str, &str)]) -> Server {
+    Server::new(
+        name,
+        Transport::Stdio {
+            command: "/usr/bin/true".into(),
+            args: vec![],
+            cwd: None,
+            env: env
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        },
+    )
+}
+
+#[test]
+fn servers_cannot_reference_other_credentials() {
+    use mcp_switch_core::SecretStore;
+    let store = Store::in_memory().unwrap();
+    let secrets = MemorySecrets::default();
+    let mut owner = with_env("owner", &[("API_KEY", "owner-secret")]);
+    owner.secret_fields.insert("env:API_KEY".into());
+    store.save_server(&mut owner, &secrets).unwrap();
+    secrets
+        .put("secret://gateway/client-1/token", "gateway-token")
+        .unwrap();
+
+    for stolen in [
+        format!("secret://{}/env/API_KEY", owner.id),
+        "secret://gateway/client-1/token".into(),
+    ] {
+        let mut thief = with_env("thief", &[("LOOT", &stolen)]);
+        let error = store.save_server(&mut thief, &secrets).unwrap_err();
+        assert!(
+            error.to_string().contains("belongs to something else"),
+            "{error}"
+        );
+        // A record written by an older version is not resolved either.
+        assert!(store.resolve_server(&thief, &secrets).is_err());
+    }
+    // The owner's own reference still works after an edit.
+    let mut reloaded = store.get_server(&owner.id).unwrap().unwrap();
+    reloaded.description = "edited".into();
+    store.save_server(&mut reloaded, &secrets).unwrap();
+    let resolved = store.resolve_server(&reloaded, &secrets).unwrap();
+    assert_eq!(resolved.env().unwrap()["API_KEY"], "owner-secret");
+}
+
+#[test]
+fn credentials_are_removed_with_the_server_or_field() {
+    use mcp_switch_core::SecretStore;
+    let store = Store::in_memory().unwrap();
+    let secrets = MemorySecrets::default();
+    let mut server = with_env("s", &[("API_KEY", "a"), ("OTHER_TOKEN", "b")]);
+    server.secret_fields =
+        BTreeSet::from(["env:API_KEY".to_string(), "env:OTHER_TOKEN".to_string()]);
+    store.save_server(&mut server, &secrets).unwrap();
+    let api_key = format!("secret://{}/env/API_KEY", server.id);
+    let other = format!("secret://{}/env/OTHER_TOKEN", server.id);
+    assert!(secrets.get(&other).unwrap().is_some());
+
+    // Dropping a variable removes its credential.
+    if let Transport::Stdio { env, .. } = &mut server.transport {
+        env.remove("OTHER_TOKEN");
+    }
+    server.secret_fields.remove("env:OTHER_TOKEN");
+    store.save_server(&mut server, &secrets).unwrap();
+    assert!(secrets.get(&other).unwrap().is_none());
+    assert!(secrets.get(&api_key).unwrap().is_some());
+
+    assert!(store.delete_server(&server.id, &secrets).unwrap());
+    assert!(secrets.get(&api_key).unwrap().is_none());
+    assert!(!store.delete_server(&server.id, &secrets).unwrap());
+}
+
+#[test]
+fn deleting_a_gateway_client_deletes_its_token() {
+    use mcp_switch_core::SecretStore;
+    let store = Store::in_memory().unwrap();
+    let secrets = MemorySecrets::default();
+    let client = GatewayClient {
+        id: "client-1".into(),
+        name: "Cursor".into(),
+        token_reference: "secret://gateway/client-1/token".into(),
+        allowed_tools: BTreeSet::new(),
+    };
+    secrets.put(&client.token_reference, "token").unwrap();
+    store.save_gateway_client(&client).unwrap();
+    assert!(store.delete_gateway_client(&client.id, &secrets).unwrap());
+    assert!(store.gateway_clients().unwrap().is_empty());
+    assert!(secrets.get(&client.token_reference).unwrap().is_none());
+    assert!(!store.delete_gateway_client(&client.id, &secrets).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn data_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("switch.db");
+    let store = Store::open(&path).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(&temporary.path().join("backups")), 0o700);
+    let backup = store
+        .create_backup(
+            "cursor",
+            &temporary.path().join("c.json"),
+            Some(b"{\"k\":\"secret\"}"),
+        )
+        .unwrap();
+    let file = std::fs::read_dir(temporary.path().join("backups"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(file.to_string_lossy().contains(&backup.id));
+    assert_eq!(mode(&file), 0o600);
+}

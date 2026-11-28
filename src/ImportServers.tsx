@@ -9,9 +9,9 @@ interface Choice { action: Action; name: string; secretFields: string[] }
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const EXAMPLE = `{
   "mcpServers": {
-    "jellyfish": {
-      "command": "/path/to/python",
-      "args": ["/path/to/mcp_server.py"]
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/folder"]
     }
   }
 }`;

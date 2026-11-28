@@ -9,7 +9,7 @@ import type { ImportCandidate, ImportPreview } from "./types";
 vi.mock("./api", () => ({ api: { previewImport: vi.fn(), saveServer: vi.fn() } }));
 
 const mocked = vi.mocked(api);
-const existing = server({ id: "lib-1", name: "jellyfish", createdAt: "2025-01-01T00:00:00Z" });
+const existing = server({ id: "lib-1", name: "notes", createdAt: "2025-01-01T00:00:00Z" });
 
 function candidate(overrides: Partial<ImportCandidate> & { name: string }): ImportCandidate {
   const { name, ...rest } = overrides;
@@ -65,20 +65,20 @@ describe("Import servers", () => {
   });
 
   it("skips name conflicts by default and can replace or rename", async () => {
-    mocked.previewImport.mockResolvedValue(preview([candidate({ name: "jellyfish", existingId: "lib-1" })]));
+    mocked.previewImport.mockResolvedValue(preview([candidate({ name: "notes", existingId: "lib-1" })]));
     renderDialog();
     paste();
     expect(await screen.findByText(/different configuration/)).toBeTruthy();
-    const action = screen.getByRole("combobox", { name: "Action for mcpServers.jellyfish" });
+    const action = screen.getByRole("combobox", { name: "Action for mcpServers.notes" });
     expect((action as HTMLSelectElement).value).toBe("skip");
     expect((screen.getByRole("button", { name: "Import 0 servers" }) as HTMLButtonElement).disabled).toBe(true);
 
     await userEvent.selectOptions(action, "add");
     expect(screen.getByText("A server with this name is already in the library")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Import 1 server" }) as HTMLButtonElement).disabled).toBe(true);
-    const name = screen.getByRole("textbox", { name: "Name for mcpServers.jellyfish" });
+    const name = screen.getByRole("textbox", { name: "Name for mcpServers.notes" });
     await userEvent.clear(name);
-    await userEvent.type(name, "jellyfish-work");
+    await userEvent.type(name, "notes-work");
     expect((screen.getByRole("button", { name: "Import 1 server" }) as HTMLButtonElement).disabled).toBe(false);
 
     await userEvent.selectOptions(action, "replace");
@@ -86,7 +86,7 @@ describe("Import servers", () => {
     await waitFor(() => expect(mocked.saveServer).toHaveBeenCalled());
     const saved = mocked.saveServer.mock.calls[0][0];
     expect(saved.id).toBe("lib-1");
-    expect(saved.name).toBe("jellyfish");
+    expect(saved.name).toBe("notes");
     expect(saved.createdAt).toBe("2025-01-01T00:00:00Z");
   });
 

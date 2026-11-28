@@ -28,15 +28,15 @@ const isTauri =
 
 const mockServers: Server[] = [
   {
-    id: "jellyfish-id",
-    name: "jellyfish",
+    id: "notes-id",
+    name: "notes",
     enabled: true,
-    description: "Project management & issue tracking local MCP server",
+    description: "Search and capture personal notes (local MCP server)",
     secretFields: [],
     transport: {
       type: "stdio",
-      command: "/opt/jellyfish/.venv/bin/python",
-      args: ["/opt/jellyfish/mcp_server.py"],
+      command: "/opt/notes/.venv/bin/python",
+      args: ["/opt/notes/mcp_server.py"],
       env: {},
     },
     createdAt: "2026-11-20T10:00:00Z",
@@ -160,7 +160,7 @@ const mockClients: ClientInfo[] = [
 
 const mockMatrix: MatrixStatus = {
   cells: {
-    "jellyfish-id": {
+    "notes-id": {
       cursor: true,
       vscode: true,
       codex: true,
@@ -192,7 +192,7 @@ const mockMatrix: MatrixStatus = {
     },
   },
   drift: {
-    "jellyfish-id": {
+    "notes-id": {
       cursor: false,
       vscode: true,
       codex: false,
@@ -313,8 +313,8 @@ export const api = {
       target: t,
       path: mockClients.find((c) => c.id === t.clientId)?.path || `~/.${t.clientId}/config.json`,
       before: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {}\n}`,
-      after: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {\n    "jellyfish": {\n      "command": "/opt/jellyfish/.venv/bin/python",\n      "args": ["/opt/jellyfish/mcp_server.py"]\n    }\n  }\n}`,
-      diff: `--- a/${t.clientId}/mcp.json\n+++ b/${t.clientId}/mcp.json\n@@ -2,3 +2,9 @@\n   // User preferences\n   "telemetry": false,\n-  "mcpServers": {}\n+  "mcpServers": {\n+    "jellyfish": {\n+      "command": "/opt/jellyfish/.venv/bin/python",\n+      "args": [\n+        "/opt/jellyfish/mcp_server.py"\n+      ]\n+    }\n+  }\n }`,
+      after: `{\n  // User preferences\n  "telemetry": false,\n  "mcpServers": {\n    "notes": {\n      "command": "/opt/notes/.venv/bin/python",\n      "args": ["/opt/notes/mcp_server.py"]\n    }\n  }\n}`,
+      diff: `--- a/${t.clientId}/mcp.json\n+++ b/${t.clientId}/mcp.json\n@@ -2,3 +2,9 @@\n   // User preferences\n   "telemetry": false,\n-  "mcpServers": {}\n+  "mcpServers": {\n+    "notes": {\n+      "command": "/opt/notes/.venv/bin/python",\n+      "args": [\n+        "/opt/notes/mcp_server.py"\n+      ]\n+    }\n+  }\n }`,
       fingerprint: "sha256-mock-hash",
       existed: true,
     }));
@@ -431,6 +431,10 @@ export const api = {
       token: "switch_live_sec_89f02b3c4d5e6a718293",
     };
   },
+  deleteGatewayClient: async (id: string) => {
+    if (isTauri) return invoke<boolean>("delete_gateway_client", { id });
+    return true;
+  },
   gatewayClients: async () => {
     if (isTauri) return invoke<GatewayClient[]>("list_gateway_clients");
     return [
@@ -438,7 +442,7 @@ export const api = {
         id: "client-cursor-dev",
         name: "Cursor Development",
         tokenReference: "tok-1",
-        allowedTools: ["jellyfish__search_issues", "jellyfish__create_task"],
+        allowedTools: ["notes__search_notes", "notes__create_note"],
       },
       {
         id: "client-claude-agent",
@@ -453,10 +457,10 @@ export const api = {
     return {
       running: true,
       address: `127.0.0.1:${port}`,
-      upstreams: { jellyfish: true, "context-hub": true },
+      upstreams: { notes: true, "context-hub": true },
       logs: [
         `[12:30:00] Gateway listening on http://127.0.0.1:${port}/mcp/{client}`,
-        "[12:30:01] Initialized upstream 'jellyfish' (stdio)",
+        "[12:30:01] Initialized upstream 'notes' (stdio)",
         "[12:30:01] Connected upstream 'context-hub' (Streamable HTTP)",
         "[12:30:10] Client 'Cursor Development' connected (allowed: 2 tools)",
         "[12:30:12] Health probe returned HTTP 200 OK",
@@ -471,13 +475,13 @@ export const api = {
     return {
       running: true,
       address: "127.0.0.1:8787",
-      upstreams: { jellyfish: true, "context-hub": true },
+      upstreams: { notes: true, "context-hub": true },
       logs: [
         "[12:30:00] Gateway listening on http://127.0.0.1:8787/mcp/{client}",
-        "[12:30:01] Initialized upstream 'jellyfish' (stdio)",
+        "[12:30:01] Initialized upstream 'notes' (stdio)",
         "[12:30:01] Connected upstream 'context-hub' (Streamable HTTP)",
         "[12:30:10] Client 'Cursor Development' authorized with Bearer token",
-        "[12:30:14] Enforced allowlist policy: jellyfish__search_issues permitted",
+        "[12:30:14] Enforced allowlist policy: notes__search_notes permitted",
       ],
     };
   },

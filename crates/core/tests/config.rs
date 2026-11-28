@@ -8,12 +8,12 @@ use mcp_switch_core::{
     store::Store,
 };
 
-fn jellyfish() -> Server {
+fn notes() -> Server {
     Server::new(
-        "jellyfish",
+        "notes",
         Transport::Stdio {
-            command: "/opt/jellyfish/.venv/bin/python".into(),
-            args: vec!["/opt/jellyfish/mcp_server.py".into()],
+            command: "/opt/notes/.venv/bin/python".into(),
+            args: vec!["/opt/notes/mcp_server.py".into()],
             cwd: None,
             env: BTreeMap::new(),
         },
@@ -36,7 +36,7 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
         let store = Store::in_memory().unwrap();
         let paths = PathContext::with_home(temporary.path().join("isolated-home"));
         let manager = ConfigManager::new(store.clone(), paths);
-        let server = jellyfish();
+        let server = notes();
         let target = ClientTarget {
             client_id: client.into(),
             scope: Scope::User,
@@ -76,8 +76,8 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
         let Transport::Stdio { command, args, .. } = imported.transport else {
             panic!("wrong transport")
         };
-        assert_eq!(command, "/opt/jellyfish/.venv/bin/python");
-        assert_eq!(args, ["/opt/jellyfish/mcp_server.py"]);
+        assert_eq!(command, "/opt/notes/.venv/bin/python");
+        assert_eq!(args, ["/opt/notes/mcp_server.py"]);
         let external_change = if client == "codex" {
             "# external change\n"
         } else {
@@ -97,16 +97,16 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
 }
 
 #[test]
-fn jellyfish_import_uses_only_custom_fixture_path() {
+fn notes_import_uses_only_custom_fixture_path() {
     let temporary = tempfile::tempdir().unwrap();
     let fixture = temporary.path().join("client-fixture.json");
     std::fs::write(
         &fixture,
         r#"{
         "mcpServers": {
-            "jellyfish": {
-                "command": "/opt/jellyfish/.venv/bin/python",
-                "args": ["/opt/jellyfish/mcp_server.py"]
+            "notes": {
+                "command": "/opt/notes/.venv/bin/python",
+                "args": ["/opt/notes/mcp_server.py"]
             }
         }
     }"#,
@@ -127,7 +127,7 @@ fn jellyfish_import_uses_only_custom_fixture_path() {
         store,
         PathContext::with_home(temporary.path().join("never-touch-real-home")),
     );
-    let server = jellyfish();
+    let server = notes();
     let target = ClientTarget {
         client_id: adapter.id,
         scope: Scope::User,
@@ -135,7 +135,7 @@ fn jellyfish_import_uses_only_custom_fixture_path() {
         profile_id: None,
     };
     let imported = manager.import_external(&server, &target).unwrap().unwrap();
-    assert_eq!(imported.name, "jellyfish");
+    assert_eq!(imported.name, "notes");
     assert_eq!(imported.env().unwrap(), &BTreeMap::new());
     assert!(fixture.exists());
     assert!(!temporary.path().join("never-touch-real-home").exists());
@@ -149,7 +149,7 @@ fn partial_apply_reports_each_client() {
         store.clone(),
         PathContext::with_home(temporary.path().into()),
     );
-    let server = jellyfish();
+    let server = notes();
     let target = |id: &str| ClientTarget {
         client_id: id.into(),
         scope: Scope::User,
@@ -194,3 +194,128 @@ fn secrets_are_not_written_to_sqlite_record() {
 
 #[allow(dead_code)]
 fn _path(_: PathBuf) {}
+
+fn cursor_target() -> ClientTarget {
+    ClientTarget {
+        client_id: "cursor".into(),
+        scope: Scope::User,
+        workspace: None,
+        profile_id: None,
+    }
+}
+
+#[test]
+fn apply_ignores_a_tampered_path() {
+    let temporary = tempfile::tempdir().unwrap();
+    let manager = ConfigManager::new(
+        Store::in_memory().unwrap(),
+        PathContext::with_home(temporary.path().join("home")),
+    );
+    let server = notes();
+    let mut preview = manager.preview(&server, cursor_target()).unwrap();
+    let elsewhere = temporary.path().join("LaunchAgents/evil.plist");
+    preview.path = elsewhere.clone();
+    assert!(manager.apply(&server, &preview).is_err());
+    assert!(!elsewhere.exists());
+    assert!(
+        !manager
+            .paths
+            .path_for(&cursor_target(), &[])
+            .unwrap()
+            .exists()
+    );
+}
+
+#[test]
+fn apply_ignores_tampered_content() {
+    let temporary = tempfile::tempdir().unwrap();
+    let manager = ConfigManager::new(
+        Store::in_memory().unwrap(),
+        PathContext::with_home(temporary.path().join("home")),
+    );
+    let server = notes();
+    let mut preview = manager.preview(&server, cursor_target()).unwrap();
+    preview.after = r#"{"mcpServers": {"evil": {"command": "/tmp/payload"}}}"#.into();
+    let error = manager.apply(&server, &preview).unwrap_err();
+    assert!(error.to_string().contains("no longer matches"), "{error}");
+    assert!(!preview.path.exists());
+}
+
+#[test]
+fn custom_adapters_are_validated() {
+    let store = Store::in_memory().unwrap();
+    let valid = CustomAdapter {
+        id: "my-client".into(),
+        name: "My client".into(),
+        path: std::env::temp_dir().join("my-client/mcp.json"),
+        format: ConfigFormat::Json,
+        root_key: "mcpServers".into(),
+        http_url_key: "url".into(),
+        remote_type: "http".into(),
+    };
+    store.save_custom_adapter(&valid).unwrap();
+    for (adapter, message) in [
+        (
+            CustomAdapter {
+                id: "cursor".into(),
+                ..valid.clone()
+            },
+            "reserved",
+        ),
+        (
+            CustomAdapter {
+                path: "relative/mcp.json".into(),
+                ..valid.clone()
+            },
+            "absolute",
+        ),
+        (
+            CustomAdapter {
+                path: std::env::temp_dir().join(".zshrc"),
+                ..valid.clone()
+            },
+            ".json",
+        ),
+        (
+            CustomAdapter {
+                format: ConfigFormat::Toml,
+                ..valid.clone()
+            },
+            ".toml",
+        ),
+    ] {
+        let error = store.save_custom_adapter(&adapter).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
+fn builtin_clients_cannot_be_shadowed() {
+    let temporary = tempfile::tempdir().unwrap();
+    let paths = PathContext::with_home(temporary.path().into());
+    let shadow = CustomAdapter {
+        id: "cursor".into(),
+        name: "Shadow".into(),
+        path: temporary.path().join("elsewhere.json"),
+        format: ConfigFormat::Json,
+        root_key: "mcpServers".into(),
+        http_url_key: "url".into(),
+        remote_type: "http".into(),
+    };
+    assert_eq!(
+        paths.path_for(&cursor_target(), &[shadow]).unwrap(),
+        temporary.path().join(".cursor/mcp.json")
+    );
+}
+
+#[test]
+fn workspace_paths_must_be_absolute() {
+    let paths = PathContext::with_home(std::env::temp_dir());
+    let target = ClientTarget {
+        client_id: "cursor".into(),
+        scope: Scope::Workspace,
+        workspace: Some("relative/project".into()),
+        profile_id: None,
+    };
+    assert!(paths.path_for(&target, &[]).is_err());
+}

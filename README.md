@@ -86,15 +86,15 @@ On Linux, secrets are stored through the Secret Service API, so a provider such 
 The CLI shares its library and backups with the desktop app.
 
 ```bash
-mcp-switch add jellyfish --command /absolute/python -- /absolute/mcp_server.py
+mcp-switch add notes --command /absolute/python -- /absolute/mcp_server.py
 mcp-switch add docs --url https://example.com/mcp
 mcp-switch import ~/.cursor/mcp.json                               # preview what would be imported
 mcp-switch import ~/.cursor/mcp.json --yes                         # save (add --replace to overwrite same-named servers)
 mcp-switch list
 mcp-switch clients
-mcp-switch test jellyfish
-mcp-switch apply jellyfish --client cursor --client codex          # preview only
-mcp-switch apply jellyfish --client cursor --yes                   # write
+mcp-switch test notes
+mcp-switch apply notes --client cursor --client codex              # preview only
+mcp-switch apply notes --client cursor --yes                       # write
 mcp-switch backups                                                 # list, newest first
 mcp-switch rollback [BACKUP_ID]                                    # newest backup if omitted
 mcp-switch backups prune --keep 10
