@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { ClientInfo, ConfigPreview, MatrixStatus, Server } from "./types";
 import { Modal } from "./Servers";
+import { DriftDetails } from "./Drift";
 
 interface Props {
   servers: Server[];
@@ -22,6 +23,7 @@ export default function Switch({ servers, reload, onError }: Props) {
     client: ClientInfo;
     preview: ConfigPreview;
   } | null>(null);
+  const [driftModal, setDriftModal] = useState<{ server: Server; client: ClientInfo } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -322,12 +324,15 @@ export default function Switch({ servers, reload, onError }: Props) {
                                 </span>
                               </button>
                               {isDrifted && (
-                                <span
+                                <button
+                                  type="button"
                                   className="badge amber small-badge drift-pill"
-                                  title="External configuration drift detected"
+                                  aria-label={`Review drift of ${server.name} in ${client.name}`}
+                                  title="Changed outside MCP Switch. Click to see what changed."
+                                  onClick={() => setDriftModal({ server, client })}
                                 >
                                   DRIFT
-                                </span>
+                                </button>
                               )}
                               <button
                                 className="cell-diff-btn"
@@ -369,6 +374,20 @@ export default function Switch({ servers, reload, onError }: Props) {
             </table>
           </div>
         </div>
+      )}
+
+      {driftModal && (
+        <DriftDetails
+          server={driftModal.server}
+          client={driftModal.client}
+          onClose={() => setDriftModal(null)}
+          onError={onError}
+          onResolved={async (message) => {
+            setDriftModal(null);
+            showToast(message);
+            await loadData();
+          }}
+        />
       )}
 
       {previewModal && (

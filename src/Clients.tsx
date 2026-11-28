@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { useConfirm } from "./Confirm";
-import type { Backup, ClientInfo, CustomAdapter, Server } from "./types";
+import { DriftDetails } from "./Drift";
+import type { Backup, ClientInfo, CustomAdapter, DriftStatus, Server } from "./types";
 
 export default function Clients({ servers, onError }: { servers: Server[]; onError: (error: string) => void }) {
   const [clients, setClients] = useState<ClientInfo[]>([]);
@@ -37,27 +38,18 @@ export default function Clients({ servers, onError }: { servers: Server[]; onErr
 }
 
 function Drift({ server, client, onError, onChanged }: { server: Server; client: ClientInfo; onError: (error: string) => void; onChanged: () => Promise<void> }) {
-  const [status, setStatus] = useState<{ drifted: boolean; configured: boolean }>();
-  const [confirm, confirmDialog] = useConfirm();
+  const [status, setStatus] = useState<DriftStatus>();
+  const [reviewing, setReviewing] = useState(false);
+  const [notice, setNotice] = useState("");
   const load = useCallback(() => api.drift(server.id, client.id).then(setStatus).catch(reason => onError(String(reason))), [server.id, client.id, onError]);
-  useEffect(() => { void load(); }, [load]);
-  async function importChanges() { try { await api.importExternal(server.id, { clientId: client.id, scope: "user", profileId: client.profileId }); await onChanged(); await load(); } catch (reason) { onError(String(reason)); } }
-  async function reapply() {
-    try {
-      const [preview] = await api.preview(server.id, [{ clientId: client.id, scope: "user", profileId: client.profileId }]);
-      const write = await confirm({
-        title: `Reapply ${server.name} to ${client.name}`,
-        wide: true,
-        confirmLabel: "Write file",
-        message: <><p className="muted">Writes <code>{preview.path}</code>. A backup is made first.</p><div className="diff-block"><pre>{preview.diff || "(No changes)"}</pre></div></>,
-      });
-      if (!write) return;
-      const [result] = await api.apply(server.id, [preview]);
-      if (!result.success) throw new Error(result.error);
-      await onChanged(); await load();
-    } catch (reason) { onError(String(reason)); }
-  }
-  return <div className="drift"><div><span className={status?.configured ? "badge blue" : "badge"}>{status?.configured ? "Configured" : "Not configured"}</span>{status?.drifted && <span className="badge amber">External drift</span>}</div>{status?.drifted && <div className="drift-actions"><button className="text-button" onClick={() => void importChanges()}>Import external entry</button><button className="text-button" onClick={() => void reapply()}>Reapply managed entry</button></div>}{confirmDialog}</div>;
+  useEffect(() => { void load(); setNotice(""); }, [load]);
+  async function resolved(message: string) { setReviewing(false); setNotice(message); await onChanged(); await load(); }
+  return <div className="drift">
+    <div><span className={status?.configured ? "badge blue" : "badge"}>{status?.configured ? "Configured" : "Not configured"}</span>{status?.drifted && <button className="badge amber badge-button" onClick={() => setReviewing(true)}>External drift</button>}</div>
+    {status?.drifted && <div className="drift-actions"><button className="text-button" onClick={() => setReviewing(true)}>Review changes</button></div>}
+    {notice && <p className="drift-notice" role="status">{notice}</p>}
+    {reviewing && <DriftDetails server={server} client={client} onClose={() => setReviewing(false)} onResolved={resolved} onError={onError} />}
+  </div>;
 }
 
 function CustomAdapterForm({ onClose, onSaved, onError }: { onClose: () => void; onSaved: () => void; onError: (error: string) => void }) {

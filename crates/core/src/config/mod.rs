@@ -15,6 +15,7 @@ use crate::{
         Server, Transport,
     },
     paths::PathContext,
+    secrets::SecretStore,
     store::{Store, fingerprint},
 };
 
@@ -93,11 +94,17 @@ impl ConfigManager {
                 error: Some(error.to_string()),
             });
         }
-        let entry = managed_entry(
-            server,
-            &preview.target.client_id,
-            &self.store.custom_adapters()?,
-        )?;
+        // Record the entry as it reads back from the written file, so drift
+        // compares like with like (Codex's TOML uses its own key names).
+        // `null` means the server was turned off and should be absent.
+        let entry = self
+            .entry_in(
+                &preview.after,
+                server,
+                &preview.target.client_id,
+                &self.store.custom_adapters()?,
+            )?
+            .unwrap_or(serde_json::Value::Null);
         self.store.record_applied(
             &server.id,
             &preview.target.client_id,
@@ -132,51 +139,60 @@ impl ConfigManager {
             .collect()
     }
 
+    /// Whether this server's entry in the client's file still matches what
+    /// MCP Switch last wrote there. Other changes to the file (other servers,
+    /// comments, settings the client rewrites) are not drift.
     pub fn drift(&self, server: &Server, client_id: &str) -> Result<DriftStatus> {
-        let Some((path, expected, _)) = self.store.applied(&server.id, client_id)? else {
+        let custom = self.store.custom_adapters()?;
+        let Some((path, applied_fingerprint, recorded)) =
+            self.store.applied(&server.id, client_id)?
+        else {
             let target = ClientTarget {
                 client_id: client_id.into(),
                 scope: Scope::User,
                 workspace: None,
                 profile_id: None,
             };
-            let path = self
-                .paths
-                .path_for(&target, &self.store.custom_adapters()?)?;
+            let path = self.paths.path_for(&target, &custom)?;
             let entry = self
                 .read_external(server, &target)
                 .ok()
                 .flatten()
                 .map(|(_, entry)| entry);
-            return Ok(DriftStatus {
-                client_id: client_id.into(),
-                configured: entry.is_some(),
-                path,
-                drifted: false,
-                external_entry: entry,
-            });
+            return Ok(DriftStatus::unmanaged(client_id, path, entry));
         };
-        let bytes = read_optional(&path)?;
-        let target = ClientTarget {
-            client_id: client_id.into(),
-            scope: Scope::User,
-            workspace: None,
-            profile_id: None,
+        let bytes = read_optional(&path)?.unwrap_or_default();
+        let current = std::str::from_utf8(&bytes)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| self.entry_in(text, server, client_id, &custom));
+        let managed = (!recorded.is_null()).then_some(recorded);
+        let file_unchanged = fingerprint(&bytes) == applied_fingerprint;
+        let (external, unreadable) = match current {
+            Ok(entry) => (entry, None),
+            Err(error) => (None, Some(error)),
         };
-        let entry = self
-            .read_external(server, &target)
-            .ok()
-            .flatten()
-            .map(|(_, entry)| entry);
+        let drifted = !file_unchanged && (unreadable.is_some() || external != managed);
+        let diff = if drifted && unreadable.is_none() {
+            entry_diff(managed.as_ref(), external.as_ref(), &path)
+        } else {
+            String::new()
+        };
         Ok(DriftStatus {
             client_id: client_id.into(),
-            drifted: fingerprint(bytes.as_deref().unwrap_or(b"")) != expected,
-            configured: entry.is_some(),
             path,
-            external_entry: entry,
+            drifted,
+            configured: external.is_some(),
+            external_entry: external,
+            managed_entry: managed,
+            diff,
+            read_error: unreadable
+                .filter(|_| drifted)
+                .map(|error| format!("{error:#}")),
         })
     }
 
+    /// The library server rebuilt from this server's entry in the client's
+    /// file, keeping its id, history and stored secrets. Nothing is saved.
     pub fn import_external(
         &self,
         server: &Server,
@@ -185,16 +201,42 @@ impl ConfigManager {
         let Some((_, entry)) = self.read_external(server, target)? else {
             return Ok(None);
         };
-        let mut imported = server_from_entry(
-            &server.name,
-            &entry,
+        imported_server(server, &entry).map(Some)
+    }
+
+    /// Accepts the client's file as it is now and makes it the new baseline,
+    /// so the drift is resolved. If the file has an entry for the server, the
+    /// library server is replaced with it and returned; if the entry was
+    /// removed, the server stays in the library and `None` is returned.
+    pub fn adopt_external(
+        &self,
+        server: &Server,
+        target: &ClientTarget,
+        secrets: &dyn SecretStore,
+    ) -> Result<Option<Server>> {
+        let custom = self.store.custom_adapters()?;
+        let path = self.paths.path_for(target, &custom)?;
+        let bytes = read_optional(&path)?.unwrap_or_default();
+        let text = std::str::from_utf8(&bytes).context("Configuration is not UTF-8")?;
+        let entry = self.entry_in(text, server, &target.client_id, &custom)?;
+        let imported = entry
+            .as_ref()
+            .map(|entry| {
+                let mut imported = imported_server(server, entry)?;
+                self.store.save_server(&mut imported, secrets)?;
+                Ok::<_, anyhow::Error>(imported)
+            })
+            .transpose()?;
+        self.store.record_applied(
+            &server.id,
             &target.client_id,
-            &self.store.custom_adapters()?,
+            target.scope,
+            &path,
+            &fingerprint(&bytes),
+            &entry.unwrap_or(serde_json::Value::Null),
         )?;
-        imported.id = server.id.clone();
-        imported.created_at = server.created_at;
-        imported.last_test_passed_at = server.last_test_passed_at;
-        Ok(Some(imported))
+        tracing::info!(server = %server.name, client = %target.client_id, path = %path.display(), "Accepted external configuration");
+        Ok(imported)
     }
 
     pub fn read_external(
@@ -204,24 +246,30 @@ impl ConfigManager {
     ) -> Result<Option<(PathBuf, serde_json::Value)>> {
         let custom = self.store.custom_adapters()?;
         let path = self.paths.path_for(target, &custom)?;
-        let format = self.paths.format_for(&target.client_id, &custom)?;
         let Some(bytes) = read_optional(&path)? else {
             return Ok(None);
         };
         let text = String::from_utf8(bytes)?;
-        let entry = match format {
-            ConfigFormat::Toml => {
-                let document = text.parse::<toml_edit::DocumentMut>()?;
-                document
-                    .get("mcp_servers")
-                    .and_then(|v| v.get(&server.name))
-                    .and_then(toml_value)
-            }
-            _ => {
-                json_patch::read_server(&text, root_key(&target.client_id, &custom), &server.name)?
-            }
-        };
+        let entry = self.entry_in(&text, server, &target.client_id, &custom)?;
         Ok(entry.map(|entry| (path, entry)))
+    }
+
+    /// This server's entry in the text of a client's configuration file.
+    fn entry_in(
+        &self,
+        text: &str,
+        server: &Server,
+        client_id: &str,
+        custom: &[CustomAdapter],
+    ) -> Result<Option<serde_json::Value>> {
+        Ok(match self.paths.format_for(client_id, custom)? {
+            ConfigFormat::Toml => text
+                .parse::<toml_edit::DocumentMut>()?
+                .get("mcp_servers")
+                .and_then(|servers| servers.get(&server.name))
+                .and_then(toml_value),
+            _ => json_patch::read_server(text, root_key(client_id, custom), &server.name)?,
+        })
     }
 
     fn render(
@@ -313,13 +361,60 @@ fn external_values(values: &BTreeMap<String, String>) -> BTreeMap<String, String
         .collect()
 }
 
-fn server_from_entry(
-    name: &str,
-    entry: &serde_json::Value,
-    _client_id: &str,
-    _custom: &[CustomAdapter],
-) -> Result<Server> {
-    crate::import::server_from_entry(name, entry, &mut vec![])
+/// `server` rebuilt from a client entry: id, name, history and enabled state
+/// stay; secret-looking values are marked for the credential store; and a
+/// `${KEY}` placeholder (what MCP Switch writes for a stored secret) keeps
+/// pointing at that stored secret instead of replacing it.
+fn imported_server(server: &Server, entry: &serde_json::Value) -> Result<Server> {
+    let mut imported = crate::import::server_from_entry(&server.name, entry, &mut vec![])?;
+    imported.id = server.id.clone();
+    imported.created_at = server.created_at;
+    imported.last_test_passed_at = server.last_test_passed_at;
+    imported.enabled = server.enabled;
+    if imported.description.is_empty() {
+        imported.description = server.description.clone();
+    }
+    imported.secret_fields = crate::import::detect_secrets(&imported.transport);
+    let owned = server.owned_secret_references();
+    let (kind, values) = match &mut imported.transport {
+        Transport::Stdio { env, .. } => ("env", env),
+        Transport::StreamableHttp { headers, .. } => ("header", headers),
+    };
+    for (key, value) in values.iter_mut() {
+        let field = format!("{kind}:{key}");
+        let Some(reference) = server.secret_reference(&field) else {
+            continue;
+        };
+        if *value == format!("${{{key}}}") && owned.contains(&reference) {
+            *value = reference;
+            imported.secret_fields.insert(field);
+        }
+    }
+    Ok(imported)
+}
+
+/// Line diff between two versions of a server entry, as pretty JSON.
+fn entry_diff(
+    managed: Option<&serde_json::Value>,
+    external: Option<&serde_json::Value>,
+    path: &Path,
+) -> String {
+    let pretty = |entry: Option<&serde_json::Value>| {
+        entry
+            .and_then(|entry| serde_json::to_string_pretty(entry).ok())
+            .map(|text| text + "\n")
+            .unwrap_or_default()
+    };
+    let (before, after) = (pretty(managed), pretty(external));
+    let mut output = format!("--- written by MCP Switch\n+++ now in {}\n", path.display());
+    for hunk in TextDiff::from_lines(&before, &after)
+        .unified_diff()
+        .context_radius(50)
+        .iter_hunks()
+    {
+        output.push_str(&hunk.to_string());
+    }
+    output
 }
 
 fn root_key<'a>(client_id: &str, custom: &'a [CustomAdapter]) -> &'a str {
