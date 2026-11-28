@@ -250,9 +250,42 @@ pub struct Backup {
 pub struct DriftStatus {
     pub client_id: String,
     pub path: PathBuf,
+    /// This server's entry in the file differs from what MCP Switch last
+    /// wrote there: edited, removed, or added back after being turned off.
     pub drifted: bool,
     pub configured: bool,
+    /// The entry now in the file.
     pub external_entry: Option<serde_json::Value>,
+    /// The entry MCP Switch last wrote (`None` after turning the server off).
+    #[serde(default)]
+    pub managed_entry: Option<serde_json::Value>,
+    /// Line diff from `managed_entry` to `external_entry`; empty unless drifted.
+    #[serde(default)]
+    pub diff: String,
+    /// Why the file could not be read, when it changed into something that
+    /// does not parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_error: Option<String>,
+}
+
+impl DriftStatus {
+    /// Status for a client MCP Switch has not written to.
+    pub fn unmanaged(
+        client_id: &str,
+        path: PathBuf,
+        external_entry: Option<serde_json::Value>,
+    ) -> Self {
+        Self {
+            client_id: client_id.into(),
+            path,
+            drifted: false,
+            configured: external_entry.is_some(),
+            external_entry,
+            managed_entry: None,
+            diff: String::new(),
+            read_error: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

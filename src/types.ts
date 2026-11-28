@@ -53,6 +53,18 @@ export interface ImportCandidate { server: Server; source: string; warnings: str
 export interface ImportPreview { format: ImportFormat; formatLabel: string; candidates: ImportCandidate[] }
 export interface AppInfo { version: string; logDir: string; secretsPersistent: boolean; updaterConfigured: boolean }
 export interface AvailableUpdate { version: string; notes?: string }
+/** This server's entry in a client's file compared with what MCP Switch last wrote there. */
+export interface DriftStatus {
+  clientId: string;
+  path: string;
+  drifted: boolean;
+  configured: boolean;
+  externalEntry?: unknown;
+  /** Absent when the server was turned off for this client. */
+  managedEntry?: unknown;
+  diff: string;
+  readError?: string;
+}
 export interface MatrixStatus {
   cells: Record<string, Record<string, boolean>>;
   drift: Record<string, Record<string, boolean>>;
