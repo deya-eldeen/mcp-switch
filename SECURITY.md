@@ -16,6 +16,13 @@ We aim to acknowledge reports within 3 working days and to agree on a fix and di
 
 Security fixes go into the latest release. Please update before reporting.
 
+## Security model
+
+- **Trust boundaries.** The Rust side treats the webview as untrusted input: it re-renders every config change itself, resolves only the credentials a server owns, and validates paths for custom adapters and workspaces. Imported files and registry entries are untrusted; they are shown for review and never run or saved without confirmation.
+- **Credentials** live in the OS credential store. The database only holds `secret://<server id>/…` references; values are resolved just before a server is started and are redacted from connection logs.
+- **Gateway.** Binds to loopback only, requires a per-client bearer token (compared in constant time), rejects non-local `Host`/`Origin` headers, and applies each client's tool allowlist to both listing and calling tools. Tokens can be revoked at any time.
+- **Local files.** Config writes are atomic and preceded by a backup. The data folder, database and backups are private to the current user on Unix.
+
 ## Scope
 
 In scope, for example:

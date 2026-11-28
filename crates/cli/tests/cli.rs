@@ -164,7 +164,7 @@ fn imports_servers_from_a_config_file() {
         r#"{
           // copied from another machine
           "mcpServers": {
-            "jellyfish": {"command": "/opt/jellyfish/python", "args": ["/opt/jellyfish/mcp_server.py"]},
+            "notes": {"command": "/opt/notes/python", "args": ["/opt/notes/mcp_server.py"]},
             "docs": {"type": "http", "url": "https://docs.test/mcp"},
             "broken": {"args": []}
           }
@@ -192,7 +192,7 @@ fn imports_servers_from_a_config_file() {
         [
             "broken=skip: Entry has neither a \"command\" nor a \"url\"",
             "docs=would add",
-            "jellyfish=would add"
+            "notes=would add"
         ]
     );
     assert!(sandbox.json(&["list"]).as_array().unwrap().is_empty());
@@ -205,7 +205,7 @@ fn imports_servers_from_a_config_file() {
         .iter()
         .map(|s| s["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["docs", "jellyfish"]);
+    assert_eq!(names, ["docs", "notes"]);
 
     // Importing again skips identical servers; --replace overwrites changed ones.
     let again = sandbox.json(&["import", path, "--yes"]);
@@ -215,7 +215,7 @@ fn imports_servers_from_a_config_file() {
     );
     std::fs::write(
         &file,
-        r#"{"mcpServers": {"jellyfish": {"command": "/usr/bin/python3", "args": ["/srv/mcp_server.py"]}}}"#,
+        r#"{"mcpServers": {"notes": {"command": "/usr/bin/python3", "args": ["/srv/mcp_server.py"]}}}"#,
     )
     .unwrap();
     let in_use = sandbox.json(&["import", path, "--yes"]);
@@ -229,13 +229,13 @@ fn imports_servers_from_a_config_file() {
     assert_eq!(replaced["servers"][0]["action"], "replaced");
     let library = sandbox.json(&["list"]);
     assert_eq!(library.as_array().unwrap().len(), 2);
-    let jellyfish = library
+    let notes = library
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["name"] == "jellyfish")
+        .find(|s| s["name"] == "notes")
         .unwrap();
-    assert_eq!(jellyfish["transport"]["command"], "/usr/bin/python3");
+    assert_eq!(notes["transport"]["command"], "/usr/bin/python3");
 }
 
 #[test]

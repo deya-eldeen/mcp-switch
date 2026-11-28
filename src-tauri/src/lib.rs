@@ -68,7 +68,7 @@ fn preview_import(state: State<'_, AppState>, text: String) -> CommandResult<Imp
 
 #[tauri::command]
 fn delete_server(state: State<'_, AppState>, id: String) -> CommandResult<bool> {
-    error(state.store.delete_server(&id))
+    error(state.store.delete_server(&id, state.secrets.as_ref()))
 }
 
 #[tauri::command]
@@ -493,6 +493,21 @@ fn create_gateway_client(
     error(result)
 }
 
+/// Deletes a gateway client and its token; a running gateway rejects the
+/// token immediately.
+#[tauri::command]
+async fn delete_gateway_client(state: State<'_, AppState>, id: String) -> CommandResult<bool> {
+    let deleted = error(
+        state
+            .store
+            .delete_gateway_client(&id, state.secrets.as_ref()),
+    )?;
+    if let Some(gateway) = state.gateway.lock().await.as_ref() {
+        gateway.revoke(&id);
+    }
+    Ok(deleted)
+}
+
 #[tauri::command]
 fn list_gateway_clients(state: State<'_, AppState>) -> CommandResult<Vec<GatewayClient>> {
     error(state.store.gateway_clients())
@@ -695,10 +710,13 @@ pub fn run() {
     let directories = directories::ProjectDirs::from("dev", "MCP Switch", "MCP Switch")
         .expect("application data directory");
     let data_dir = directories.data_local_dir();
+    std::fs::create_dir_all(data_dir).expect("create application data directory");
+    if let Err(error) = mcp_switch_core::store::make_private(data_dir) {
+        eprintln!("{error:#}");
+    }
     let log_dir = data_dir.join("logs");
     let log_guard = init_logging(&log_dir);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "MCP Switch starting");
-    std::fs::create_dir_all(data_dir).expect("create application data directory");
     let store = match Store::open(data_dir.join("switch.db")) {
         Ok(store) => store,
         Err(error) => {
@@ -750,6 +768,7 @@ pub fn run() {
             registry_search,
             create_gateway_client,
             list_gateway_clients,
+            delete_gateway_client,
             start_gateway,
             stop_gateway,
             gateway_status,

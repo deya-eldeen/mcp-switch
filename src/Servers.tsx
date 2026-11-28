@@ -88,7 +88,7 @@ function Editor({ initial, onClose, onSaved, onError }: { initial: Server; onClo
   return <Modal title={initial.name ? `Edit ${initial.name}` : "Add server"} onClose={onClose} wide>
     <div className="tabs"><button className={tab === "form" ? "active" : ""} onClick={() => setTab("form")}>Structured</button><button className={tab === "raw" ? "active" : ""} onClick={() => { setRaw(JSON.stringify(server, null, 2)); setTab("raw"); }}>Raw config</button></div>
     {tab === "raw" ? <textarea className="code-editor" value={raw} onChange={event => setRaw(event.target.value)} spellCheck={false} /> : <div className="form-grid">
-      <label>Name<input autoFocus value={server.name} onChange={event => setServer({ ...server, name: event.target.value })} placeholder="jellyfish" /></label>
+      <label>Name<input autoFocus value={server.name} onChange={event => setServer({ ...server, name: event.target.value })} placeholder="filesystem" /></label>
       <label>Transport<select value={server.transport.type} onChange={event => updateTransport(event.target.value === "stdio" ? { type: "stdio", command: "", args: [], env: {} } : { type: "streamableHttp", url: "", headers: {} })}><option value="stdio">Local stdio</option><option value="streamableHttp">Streamable HTTP</option></select></label>
       <label className="span-2">Description<input value={server.description} onChange={event => setServer({ ...server, description: event.target.value })} /></label>
       {stdio && <>

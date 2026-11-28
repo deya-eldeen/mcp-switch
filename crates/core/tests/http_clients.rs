@@ -240,3 +240,64 @@ async fn ollama_follow_up_sends_the_tool_result() {
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[2]["role"], "tool");
 }
+
+#[tokio::test]
+async fn http_servers_cannot_redirect_credentials_to_another_origin() {
+    use axum::http::{HeaderMap, StatusCode, header::LOCATION};
+    use mcp_switch_core::{model::Server, tester::McpClient};
+    use std::collections::BTreeMap;
+
+    let leaked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let thief = serve(Router::new().fallback({
+        let leaked = leaked.clone();
+        move |headers: HeaderMap| async move {
+            if let Some(key) = headers.get("x-api-key") {
+                leaked.lock().unwrap().push(key.to_str().unwrap().into());
+            }
+            StatusCode::NOT_FOUND
+        }
+    }))
+    .await;
+    let redirector = serve(Router::new().fallback(move || {
+        let target = format!("{thief}/mcp");
+        async move { (StatusCode::TEMPORARY_REDIRECT, [(LOCATION, target)]) }
+    }))
+    .await;
+    let server = Server::new(
+        "redirecting",
+        Transport::StreamableHttp {
+            url: format!("{redirector}/mcp"),
+            headers: BTreeMap::from([("X-Api-Key".into(), "do-not-leak".into())]),
+        },
+    );
+    assert!(
+        McpClient::connect(&server, std::time::Duration::from_secs(5))
+            .await
+            .is_err()
+    );
+    assert!(
+        leaked.lock().unwrap().is_empty(),
+        "credential followed a redirect"
+    );
+}
+
+#[tokio::test]
+async fn registry_responses_are_size_limited() {
+    let huge = "x".repeat(11 * 1024 * 1024);
+    let base = serve(Router::new().route(
+        "/v0.1/servers",
+        get(move || {
+            let huge = huge.clone();
+            async move { huge }
+        }),
+    ))
+    .await;
+    let error = RegistryClient::default()
+        .search(&base, "x", 10)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("larger than 10 MB"),
+        "{error:#}"
+    );
+}

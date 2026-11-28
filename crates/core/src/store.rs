@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -80,6 +79,7 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path)?;
+        make_private(path)?;
         let backup_dir = path
             .parent()
             .unwrap_or_else(|| Path::new("."))
@@ -112,6 +112,7 @@ impl Store {
         database_path: Option<&Path>,
     ) -> Result<Self> {
         std::fs::create_dir_all(&backup_dir)?;
+        make_private(&backup_dir)?;
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         migrate(&mut connection, database_path)?;
         Ok(Self {
@@ -123,6 +124,8 @@ impl Store {
 
     pub fn save_server(&self, server: &mut Server, secrets: &dyn SecretStore) -> Result<()> {
         server.validate()?;
+        reject_foreign_references(server)?;
+        let previous = self.get_server(&server.id)?;
         self.protect_secrets(server, secrets)?;
         server.updated_at = Utc::now();
         let config = serde_json::to_string(server)?;
@@ -133,40 +136,51 @@ impl Store {
              config=excluded.config,updated_at=excluded.updated_at",
             params![server.id, server.name, server.enabled, config, server.created_at.to_rfc3339(), server.updated_at.to_rfc3339(), server.last_test_passed_at.map(|v| v.to_rfc3339())],
         ).with_context(|| format!("A server named '{}' already exists", server.name))?;
-        Ok(())
-    }
-
-    fn protect_secrets(&self, server: &mut Server, secrets: &dyn SecretStore) -> Result<()> {
-        let fields = server.secret_fields.clone();
-        match &mut server.transport {
-            Transport::Stdio { env, .. } => {
-                for (key, value) in env.iter_mut() {
-                    if fields.contains(&format!("env:{key}")) && !value.starts_with("secret://") {
-                        let reference = format!("secret://{}/env/{}", server.id, key);
-                        secrets.put(&reference, value)?;
-                        *value = reference;
-                    }
-                }
-            }
-            Transport::StreamableHttp { headers, .. } => {
-                for (key, value) in headers.iter_mut() {
-                    if fields.contains(&format!("header:{key}")) && !value.starts_with("secret://")
-                    {
-                        let reference = format!("secret://{}/header/{}", server.id, key);
-                        secrets.put(&reference, value)?;
-                        *value = reference;
-                    }
+        // Credentials the server no longer refers to are removed from the keychain.
+        if let Some(previous) = previous {
+            let current = server.owned_secret_references();
+            for reference in previous.owned_secret_references().difference(&current) {
+                if let Err(error) = secrets.delete(reference) {
+                    tracing::warn!(server = %server.name, "Unable to remove an unused credential: {error:#}");
                 }
             }
         }
         Ok(())
     }
 
+    fn protect_secrets(&self, server: &mut Server, secrets: &dyn SecretStore) -> Result<()> {
+        let fields = server.secret_fields.clone();
+        let id = server.id.clone();
+        let (kind, values) = match &mut server.transport {
+            Transport::Stdio { env, .. } => ("env", env),
+            Transport::StreamableHttp { headers, .. } => ("header", headers),
+        };
+        for (key, value) in values.iter_mut() {
+            if fields.contains(&format!("{kind}:{key}")) && !value.starts_with("secret://") {
+                let reference = format!("secret://{id}/{kind}/{key}");
+                secrets.put(&reference, value)?;
+                *value = reference;
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces the server's keychain references with their values. Only
+    /// references the server owns are resolved, so a server cannot read the
+    /// credentials of another server or of a gateway client.
     pub fn resolve_server(&self, server: &Server, secrets: &dyn SecretStore) -> Result<Server> {
+        reject_foreign_references(server)?;
         let mut resolved = server.clone();
-        match &mut resolved.transport {
-            Transport::Stdio { env, .. } => resolve_values(env, secrets)?,
-            Transport::StreamableHttp { headers, .. } => resolve_values(headers, secrets)?,
+        let values = match &mut resolved.transport {
+            Transport::Stdio { env, .. } => env,
+            Transport::StreamableHttp { headers, .. } => headers,
+        };
+        for value in values.values_mut() {
+            if value.starts_with("secret://") {
+                *value = secrets
+                    .get(value)?
+                    .with_context(|| format!("Credential {value} is not available"))?;
+            }
         }
         Ok(resolved)
     }
@@ -209,13 +223,21 @@ impl Store {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
-    pub fn delete_server(&self, id: &str) -> Result<bool> {
-        Ok(self
-            .connection
+    /// Deletes a server and the credentials it stored in the keychain.
+    pub fn delete_server(&self, id: &str, secrets: &dyn SecretStore) -> Result<bool> {
+        let Some(server) = self.get_server(id)? else {
+            return Ok(false);
+        };
+        self.connection
             .lock()
             .expect("database lock")
-            .execute("DELETE FROM servers WHERE id=?1", [id])?
-            > 0)
+            .execute("DELETE FROM servers WHERE id=?1", [id])?;
+        for reference in server.owned_secret_references() {
+            if let Err(error) = secrets.delete(&reference) {
+                tracing::warn!(server = %server.name, "Unable to remove a credential: {error:#}");
+            }
+        }
+        Ok(true)
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<()> {
@@ -402,6 +424,7 @@ impl Store {
     }
 
     pub fn save_custom_adapter(&self, adapter: &CustomAdapter) -> Result<()> {
+        adapter.validate()?;
         self.connection.lock().expect("database lock").execute(
             "INSERT OR REPLACE INTO custom_adapters(id,config) VALUES(?1,?2)",
             params![adapter.id, serde_json::to_string(adapter)?],
@@ -423,6 +446,23 @@ impl Store {
             params![client.id, serde_json::to_string(client)?],
         )?;
         Ok(())
+    }
+
+    /// Deletes a gateway client and its bearer token. Returns false if it did
+    /// not exist.
+    pub fn delete_gateway_client(&self, id: &str, secrets: &dyn SecretStore) -> Result<bool> {
+        let Some(client) = self.gateway_clients()?.into_iter().find(|c| c.id == id) else {
+            return Ok(false);
+        };
+        // Delete the token first: a client without a token can never be used,
+        // whereas a record whose token survived could be re-enabled.
+        secrets.delete(&client.token_reference)?;
+        self.connection
+            .lock()
+            .expect("database lock")
+            .execute("DELETE FROM gateway_clients WHERE id=?1", [id])?;
+        tracing::info!(client = %client.name, "Deleted gateway client");
+        Ok(true)
     }
 
     pub fn gateway_clients(&self) -> Result<Vec<GatewayClient>> {
@@ -457,6 +497,7 @@ fn migrate(connection: &mut Connection, database_path: Option<&Path>) -> Result<
         connection
             .execute("VACUUM INTO ?1", [backup.to_string_lossy()])
             .with_context(|| format!("Unable to back up the database to {}", backup.display()))?;
+        make_private(&backup)?;
         tracing::info!(backup = %backup.display(), "Backed up database before migration");
     }
     let transaction = connection.transaction()?;
@@ -475,12 +516,16 @@ fn migrate(connection: &mut Connection, database_path: Option<&Path>) -> Result<
     Ok(())
 }
 
-fn resolve_values(values: &mut BTreeMap<String, String>, secrets: &dyn SecretStore) -> Result<()> {
-    for value in values.values_mut() {
-        if value.starts_with("secret://") {
-            *value = secrets
-                .get(value)?
-                .with_context(|| format!("Credential {value} is not available"))?;
+/// Refuses `secret://` values that are not this server's own reference for
+/// that field (for example another server's credential or a gateway token).
+fn reject_foreign_references(server: &Server) -> Result<()> {
+    for (field, value) in server.credential_fields() {
+        if value.starts_with("secret://") && server.secret_reference(&field).as_ref() != Some(value)
+        {
+            let name = field.split_once(':').map_or(field.as_str(), |(_, key)| key);
+            bail!(
+                "{name} refers to a stored credential that belongs to something else. Enter the value itself."
+            );
         }
     }
     Ok(())
@@ -491,6 +536,21 @@ fn scope_name(scope: Scope) -> &'static str {
         Scope::User => "user",
         Scope::Workspace => "workspace",
     }
+}
+
+/// Restricts a file (0600) or directory (0700) to the current user on Unix.
+/// Config backups can hold plaintext credentials copied from client configs.
+pub fn make_private(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if path.is_dir() { 0o700 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .with_context(|| format!("Unable to restrict permissions of {}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 pub fn fingerprint(bytes: &[u8]) -> String {

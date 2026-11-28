@@ -10,7 +10,8 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, State},
-    http::{Request, Response, StatusCode},
+    http::{HeaderMap, Request, Response, StatusCode, header},
+    middleware::{self, Next},
     response::Json,
     routing::get,
 };
@@ -336,7 +337,8 @@ type ClientService = StreamableHttpService<GatewayHandler, LocalSessionManager>;
 #[derive(Clone)]
 struct GatewayState {
     services: Arc<BTreeMap<String, ClientService>>,
-    tokens: Arc<BTreeMap<String, String>>,
+    // Removing a token revokes that client immediately.
+    tokens: Arc<RwLock<BTreeMap<String, String>>>,
     pool: UpstreamPool,
 }
 
@@ -366,6 +368,16 @@ impl RunningGateway {
     ) -> Result<Self> {
         if !address.ip().is_loopback() {
             anyhow::bail!("Gateway must bind to a loopback address");
+        }
+        let mut namespaces = BTreeMap::new();
+        for server in &servers {
+            if let Some(other) = namespaces.insert(namespace_part(&server.name), &server.name) {
+                anyhow::bail!(
+                    "\"{other}\" and \"{}\" have the same gateway tool prefix \"{}\"; rename one of them",
+                    server.name,
+                    namespace_part(&server.name)
+                );
+            }
         }
         // Bind first so a port conflict fails before any upstream is started.
         let listener = tokio::net::TcpListener::bind(address)
@@ -416,12 +428,13 @@ impl RunningGateway {
         }
         let state = GatewayState {
             services: Arc::new(services),
-            tokens: Arc::new(tokens),
+            tokens: Arc::new(RwLock::new(tokens)),
             pool,
         };
         let router = Router::new()
             .route("/health", get(health))
             .route("/mcp/{client}", axum::routing::any(mcp))
+            .layer(middleware::from_fn(local_requests_only))
             .with_state(state.clone());
         let shutdown = cancellation.clone();
         let task = tokio::spawn(async move {
@@ -441,6 +454,23 @@ impl RunningGateway {
             address,
             log_receiver,
         })
+    }
+
+    /// Stops accepting a client's token. Returns false if it was not served.
+    pub fn revoke(&self, client_id: &str) -> bool {
+        let revoked = self
+            .state
+            .tokens
+            .write()
+            .expect("gateway tokens lock")
+            .remove(client_id)
+            .is_some();
+        if revoked {
+            self.state
+                .pool
+                .log(format!("Revoked gateway client {client_id}"));
+        }
+        revoked
     }
 
     pub async fn running_upstreams(&self) -> BTreeMap<String, bool> {
@@ -463,8 +493,53 @@ impl RunningGateway {
     }
 }
 
-async fn health(State(state): State<GatewayState>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({"ok":true,"upstreams":state.pool.status()}))
+/// Unauthenticated, so it reveals nothing about the configured upstreams.
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({"ok": true}))
+}
+
+/// Rejects requests that did not come from a local client: the `Host` must be
+/// a loopback name and any `Origin` must be a loopback origin. This stops DNS
+/// rebinding, where a web page on another site resolves its own host name to
+/// 127.0.0.1 to reach local servers from the browser.
+async fn local_requests_only(request: Request<Body>, next: Next) -> Response<Body> {
+    if is_local_request(request.headers()) {
+        next.run(request).await
+    } else {
+        Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Body::from(
+                "Only local clients may use the MCP Switch gateway",
+            ))
+            .expect("static response")
+    }
+}
+
+fn is_local_request(headers: &HeaderMap) -> bool {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|host| url::Url::parse(&format!("http://{host}")).ok());
+    if !host.as_ref().is_some_and(is_loopback_url) {
+        return false;
+    }
+    match headers.get(header::ORIGIN) {
+        None => true,
+        Some(origin) => origin
+            .to_str()
+            .ok()
+            .and_then(|origin| url::Url::parse(origin).ok())
+            .is_some_and(|origin| is_loopback_url(&origin)),
+    }
+}
+
+fn is_loopback_url(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
 }
 
 async fn mcp(
@@ -472,13 +547,19 @@ async fn mcp(
     Path(client): Path<String>,
     request: Request<Body>,
 ) -> Result<Response<Body>, StatusCode> {
-    let expected = state.tokens.get(&client).ok_or(StatusCode::NOT_FOUND)?;
+    let expected = state
+        .tokens
+        .read()
+        .expect("gateway tokens lock")
+        .get(&client)
+        .cloned()
+        .ok_or(StatusCode::NOT_FOUND)?;
     let provided = request
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
-    if !provided.is_some_and(|provided| tokens_match(provided, expected)) {
+    if !provided.is_some_and(|provided| tokens_match(provided, &expected)) {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let mut service = state
@@ -507,17 +588,27 @@ fn tokens_match(provided: &str, expected: &str) -> bool {
         == 0
 }
 
+/// The prefix of a server's tools in the gateway. It never contains `__` and
+/// never starts or ends with `_`, so `<prefix>__<tool>` splits unambiguously at
+/// the first `__`.
 pub fn namespace_part(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    let mut output = String::with_capacity(value.len());
+    for character in value.chars() {
+        let character = if character.is_ascii_alphanumeric() || character == '-' {
+            character
+        } else {
+            '_'
+        };
+        if !(character == '_' && (output.is_empty() || output.ends_with('_'))) {
+            output.push(character);
+        }
+    }
+    let trimmed = output.trim_end_matches('_');
+    if trimmed.is_empty() {
+        "server".into()
+    } else {
+        trimmed.into()
+    }
 }
 
 pub fn namespaced(server: &str, tool: &str) -> String {
@@ -547,5 +638,55 @@ mod tests {
         assert_eq!(name, "remote_fixture__add");
         assert_eq!(split_namespaced(&name), Some(("remote_fixture", "add")));
         assert_eq!(split_namespaced("__add"), None);
+    }
+
+    #[test]
+    fn namespaces_never_make_the_split_ambiguous() {
+        for (server, expected) in [
+            ("a__b", "a_b"),
+            ("trailing_", "trailing"),
+            ("_lead  space", "lead_space"),
+            ("my-server", "my-server"),
+            ("!!!", "server"),
+        ] {
+            let prefix = namespace_part(server);
+            assert_eq!(prefix, expected);
+            let name = namespaced(server, "do__thing");
+            assert_eq!(
+                split_namespaced(&name),
+                Some((prefix.as_str(), "do__thing"))
+            );
+        }
+    }
+
+    #[test]
+    fn only_local_requests_are_accepted() {
+        let headers = |pairs: &[(&'static str, &str)]| {
+            let mut map = HeaderMap::new();
+            for (name, value) in pairs {
+                map.insert(*name, value.parse().unwrap());
+            }
+            map
+        };
+        assert!(is_local_request(&headers(&[("host", "127.0.0.1:8765")])));
+        assert!(is_local_request(&headers(&[("host", "localhost:8765")])));
+        assert!(is_local_request(&headers(&[("host", "[::1]:8765")])));
+        assert!(is_local_request(&headers(&[
+            ("host", "127.0.0.1:8765"),
+            ("origin", "http://localhost:3000")
+        ])));
+        assert!(!is_local_request(&headers(&[])));
+        assert!(!is_local_request(&headers(&[(
+            "host",
+            "attacker.example:8765"
+        )])));
+        assert!(!is_local_request(&headers(&[
+            ("host", "127.0.0.1:8765"),
+            ("origin", "https://attacker.example")
+        ])));
+        assert!(!is_local_request(&headers(&[
+            ("host", "127.0.0.1:8765"),
+            ("origin", "null")
+        ])));
     }
 }

@@ -135,6 +135,8 @@ impl McpClient {
                     }
                     let client = reqwest::Client::builder()
                         .default_headers(header_map)
+                        .connect_timeout(Duration::from_secs(10))
+                        .redirect(same_origin_redirects())
                         .build()?;
                     let transport = StreamableHttpClientTransport::with_client(
                         client,
@@ -225,6 +227,26 @@ impl McpClient {
     }
 }
 
+/// Follows redirects only within the server's origin. Headers configured for
+/// a server (API keys, tokens) are sent with every request, and reqwest only
+/// strips `Authorization`-style headers on cross-host redirects, so a redirect
+/// to another origin could hand custom credential headers to a third party.
+pub fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if !same_origin {
+            attempt.error("Refusing to follow a redirect to a different origin")
+        } else if attempt.previous().len() > 5 {
+            attempt.error("Too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 pub async fn test_connection(server: &Server, timeout: Duration) -> ConnectionReport {
     let mut logs = vec![format!(
         "Opening {} transport",
@@ -233,6 +255,9 @@ pub async fn test_connection(server: &Server, timeout: Duration) -> ConnectionRe
             Transport::StreamableHttp { .. } => "Streamable HTTP",
         }
     )];
+    if let Some(warning) = server.plaintext_credentials_warning() {
+        logs.push(format!("Warning: {warning}"));
+    }
     match McpClient::connect(server, timeout).await {
         Ok(client) => {
             logs.push("MCP initialization completed".into());

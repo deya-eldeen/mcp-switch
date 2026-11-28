@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Security
+
+- Applying a change re-renders it on the Rust side and refuses a preview whose path or content was altered, so the webview can no longer write arbitrary files.
+- A server can only use the keychain entries it owns. `secret://` values that point at another server's credentials or at a gateway token are rejected on save and never resolved, and imported configs never carry `secret://` values.
+- The gateway rejects requests whose `Host` or `Origin` is not local (DNS rebinding), and `/health` no longer lists upstream servers.
+- Gateway tool prefixes can no longer collide; the gateway refuses to start when two servers would share one. Server names containing `__` or ending in `_` get a shorter prefix.
+- Gateway clients can be revoked (**Gateway → Revoke**). The token is deleted from the keychain and a running gateway rejects it immediately.
+- Deleting a server, or removing one of its secret values, removes the credential from the keychain.
+- Streamable HTTP servers can only redirect within their own origin, so configured headers are never forwarded to another host. Imports and connection tests warn when headers go to a remote `http://` URL.
+- Registry requests time out and responses are limited to 10 MB. Registry variables and headers marked `isSecret`, or named like credentials, are stored in the keychain.
+- The data folder, database and backups are only readable by the current user (Unix).
+- Custom adapters must use an absolute path with a matching `.json`, `.jsonc` or `.toml` extension and cannot reuse a built-in client id. Workspace paths must be absolute.
+- A stricter Content Security Policy, and release workflows with actions pinned to commit SHAs, no persisted checkout credentials and no build cache in signing jobs.
+
 ### Fixed
 
 - Secrets and gateway tokens are now stored in the OS credential store (macOS Keychain, Windows Credential Manager, Secret Service on Linux). Previously they were held in memory only and lost when the app or CLI exited.

@@ -7,6 +7,19 @@ use anyhow::{Context, Result};
 
 use crate::model::{ClientInfo, ClientTarget, ConfigFormat, CustomAdapter, Scope};
 
+/// Ids of the clients MCP Switch supports out of the box. Custom adapters
+/// cannot reuse them.
+pub const BUILTIN_CLIENTS: &[&str] = &[
+    "codex",
+    "claude-code",
+    "claude-desktop",
+    "antigravity",
+    "copilot",
+    "cursor",
+    "lm-studio",
+    "vscode",
+];
+
 #[derive(Debug, Clone)]
 pub struct PathContext {
     pub home: PathBuf,
@@ -16,15 +29,13 @@ pub struct PathContext {
 }
 
 impl PathContext {
+    /// The real home directory, honoring `CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
+    /// `COPILOT_HOME`, `XDG_CONFIG_HOME` and `APPDATA`.
     pub fn from_env() -> Result<Self> {
         let home = directories::UserDirs::new()
             .context("Unable to determine home directory")?
             .home_dir()
             .to_path_buf();
-        Ok(Self::with_home(home))
-    }
-
-    pub fn with_home(home: PathBuf) -> Self {
         let mut overrides = BTreeMap::new();
         for key in [
             "CODEX_HOME",
@@ -37,7 +48,13 @@ impl PathContext {
                 overrides.insert(key.into(), PathBuf::from(value));
             }
         }
-        Self::with_overrides(home, overrides)
+        Ok(Self::with_overrides(home, overrides))
+    }
+
+    /// An isolated home: every client path is inside `home`, whatever the
+    /// environment says. Used by tests and the CLI's hidden `--home` option.
+    pub fn with_home(home: PathBuf) -> Self {
+        Self::with_overrides(home, BTreeMap::new())
     }
 
     pub fn with_overrides(home: PathBuf, overrides: BTreeMap<String, PathBuf>) -> Self {
@@ -210,6 +227,7 @@ impl PathContext {
 
     pub fn path_for(&self, target: &ClientTarget, custom: &[CustomAdapter]) -> Result<PathBuf> {
         if target.scope == Scope::User
+            && !BUILTIN_CLIENTS.contains(&target.client_id.as_str())
             && let Some(adapter) = custom.iter().find(|item| item.id == target.client_id)
         {
             return Ok(adapter.path.clone());
@@ -301,8 +319,12 @@ impl PathContext {
 }
 
 fn workspace(target: &ClientTarget) -> Result<&Path> {
-    target
+    let workspace = target
         .workspace
         .as_deref()
-        .context("Workspace scope requires an explicit workspace path")
+        .context("Workspace scope requires an explicit workspace path")?;
+    if !workspace.is_absolute() {
+        anyhow::bail!("The workspace path must be absolute");
+    }
+    Ok(workspace)
 }

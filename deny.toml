@@ -6,7 +6,12 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono is unmaintained, with no known vulnerability. rmcp and schemars
+    # depend on it too, so replacing it here would not remove it. Revisit
+    # when they move to jiff or time.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained only; required by rmcp and schemars" },
+]
 
 [licenses]
 version = 2
