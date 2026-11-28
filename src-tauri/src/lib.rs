@@ -17,7 +17,7 @@ use mcp_switch_core::{
     registry::{OFFICIAL_REGISTRY, RegistryClient, RegistryEntry},
     tester::{self, McpClient},
 };
-use rand::{Rng, distr::Alphanumeric};
+use rand::{RngExt, distr::Alphanumeric};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::Mutex;
