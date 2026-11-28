@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import { useConfirm } from "./Confirm";
 import type { GatewayClient, GatewayStatus, ProposedCall, Server, Tool } from "./types";
 
 export default function Gateway({ servers, onError }: { servers: Server[]; onError: (error: string) => void }) {
@@ -10,10 +11,11 @@ export default function Gateway({ servers, onError }: { servers: Server[]; onErr
   const [port, setPort] = useState(8787);
   const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState("");
+  const [confirm, confirmDialog] = useConfirm();
   const reload = useCallback(async () => { try { setClients(await api.gatewayClients()); setStatus(await api.gatewayStatus()); } catch (reason) { onError(String(reason)); } }, [onError]);
   useEffect(() => { void reload(); const timer = setInterval(() => { void api.gatewayStatus().then(setStatus).catch(() => undefined); }, 2000); return () => clearInterval(timer); }, [reload]);
   async function revoke(client: GatewayClient) {
-    if (!window.confirm(`Revoke "${client.name}"? Its token stops working immediately and cannot be restored.`)) return;
+    if (!await confirm({ title: `Revoke ${client.name}?`, message: "Its token stops working immediately and cannot be restored.", confirmLabel: "Revoke", danger: true })) return;
     try { await api.deleteGatewayClient(client.id); setSelectedClients(selected => selected.filter(id => id !== client.id)); await reload(); } catch (reason) { onError(String(reason)); }
   }
   async function start() { try { setStatus(await api.startGateway(port, selectedServers, selectedClients)); } catch (reason) { onError(String(reason)); } }
@@ -25,6 +27,7 @@ export default function Gateway({ servers, onError }: { servers: Server[]; onErr
     {newToken && <div className="token-reveal"><strong>Copy this token now</strong><p>It is stored in OS credential storage and will not be shown again.</p><code>{newToken}</code><button className="button ghost" onClick={() => setNewToken("")}>Done</button></div>}
     {creating && <NewClient onClose={() => setCreating(false)} onError={onError} onCreated={token => { setCreating(false); setNewToken(token); void reload(); }} />}
     <Ollama servers={servers} onError={onError} />
+    {confirmDialog}
   </section>;
 }
 
