@@ -9,6 +9,7 @@ import type {
   ConfigPreview,
   ConnectionReport,
   CustomAdapter,
+  DriftStatus,
   ImportPreview,
   GatewayClient,
   GatewayStatus,
@@ -321,6 +322,7 @@ export const api = {
   },
   apply: async (serverId: string, previews: ConfigPreview[], enabled?: boolean): Promise<ApplyResult[]> => {
     if (isTauri) return invoke<ApplyResult[]>("apply_changes", { serverId, previews, enabled });
+    for (const p of previews) if (mockMatrix.drift[serverId]) mockMatrix.drift[serverId][p.target.clientId] = false;
     return previews.map((p) => ({
       clientId: p.target.clientId,
       path: p.path,
@@ -381,20 +383,23 @@ export const api = {
   installUpdate: async () => {
     if (isTauri) return invoke<void>("install_update");
   },
-  drift: async (serverId: string, clientId: string) => {
-    if (isTauri) return invoke<{ clientId: string; path: string; drifted: boolean; configured: boolean; externalEntry?: unknown }>("drift_status", { serverId, clientId });
-    const isDrifted = clientId === "vscode";
+  drift: async (serverId: string, clientId: string): Promise<DriftStatus> => {
+    if (isTauri) return invoke<DriftStatus>("drift_status", { serverId, clientId });
+    const path = mockClients.find((c) => c.id === clientId)?.path || "";
+    const drifted = Boolean(mockMatrix.drift[serverId]?.[clientId]);
+    if (!drifted) return { clientId, path, drifted, configured: Boolean(mockMatrix.cells[serverId]?.[clientId]), diff: "" };
+    const managedEntry = { command: "/usr/local/bin/python", args: ["server.py"] };
+    const externalEntry = { command: "/usr/local/bin/python", args: ["server.py", "--debug"], env: { LOG_LEVEL: "debug" } };
     return {
-      clientId,
-      path: mockClients.find((c) => c.id === clientId)?.path || "",
-      drifted: isDrifted,
-      configured: true,
-      externalEntry: isDrifted ? { command: "/usr/local/bin/python", args: ["other.py"] } : undefined,
+      clientId, path, drifted, configured: true, managedEntry, externalEntry,
+      diff: `--- written by MCP Switch\n+++ now in ${path}\n@@ -1,6 +1,10 @@\n {\n   "args": [\n-    "server.py"\n+    "server.py",\n+    "--debug"\n   ],\n-  "command": "/usr/local/bin/python"\n+  "command": "/usr/local/bin/python",\n+  "env": {\n+    "LOG_LEVEL": "debug"\n+  }\n }\n`,
     };
   },
-  importExternal: async (serverId: string, target: ClientTarget) => {
-    if (isTauri) return invoke<Server>("import_external", { serverId, target });
-    return mockServers[0];
+  /** Accepts the client's file as it is; returns the updated server, or null when the entry was removed there. */
+  importExternal: async (serverId: string, target: ClientTarget): Promise<Server | null> => {
+    if (isTauri) return invoke<Server | null>("import_external", { serverId, target });
+    if (mockMatrix.drift[serverId]) mockMatrix.drift[serverId][target.clientId] = false;
+    return mockServers.find((server) => server.id === serverId) ?? null;
   },
   saveAdapter: async (adapter: CustomAdapter) => {
     if (isTauri) return invoke<void>("save_custom_adapter", { adapter });

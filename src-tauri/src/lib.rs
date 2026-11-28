@@ -339,28 +339,16 @@ fn get_matrix(state: State<'_, AppState>) -> CommandResult<MatrixStatus> {
             let mut server_cells = BTreeMap::new();
             let mut server_drift = BTreeMap::new();
             for client in &clients {
-                let status = cfg_manager
-                    .drift(server, &client.id)
-                    .unwrap_or(DriftStatus {
-                        client_id: client.id.clone(),
-                        configured: false,
-                        drifted: false,
-                        path: client.path.clone(),
-                        external_entry: None,
-                    });
+                let status = cfg_manager.drift(server, &client.id).unwrap_or_else(|_| {
+                    DriftStatus::unmanaged(&client.id, client.path.clone(), None)
+                });
                 server_cells.insert(client.id.clone(), status.configured);
                 server_drift.insert(client.id.clone(), status.drifted);
             }
             for adapter in &custom {
-                let status = cfg_manager
-                    .drift(server, &adapter.id)
-                    .unwrap_or(DriftStatus {
-                        client_id: adapter.id.clone(),
-                        configured: false,
-                        drifted: false,
-                        path: adapter.path.clone(),
-                        external_entry: None,
-                    });
+                let status = cfg_manager.drift(server, &adapter.id).unwrap_or_else(|_| {
+                    DriftStatus::unmanaged(&adapter.id, adapter.path.clone(), None)
+                });
                 server_cells.insert(adapter.id.clone(), status.configured);
                 server_drift.insert(adapter.id.clone(), status.drifted);
             }
@@ -419,19 +407,13 @@ fn import_external(
     state: State<'_, AppState>,
     server_id: String,
     target: ClientTarget,
-) -> CommandResult<Server> {
+) -> CommandResult<Option<Server>> {
     let result = (|| {
         let server = state
             .store
             .get_server(&server_id)?
             .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
-        let mut imported = manager(&state)
-            .import_external(&server, &target)?
-            .ok_or_else(|| anyhow::anyhow!("No external entry was found"))?;
-        state
-            .store
-            .save_server(&mut imported, state.secrets.as_ref())?;
-        Ok(imported)
+        manager(&state).adopt_external(&server, &target, state.secrets.as_ref())
     })();
     error(result)
 }

@@ -5,6 +5,7 @@ use mcp_switch_core::{
     config::ConfigManager,
     model::{ClientTarget, ConfigFormat, CustomAdapter, Scope, Server, Transport},
     paths::PathContext,
+    secrets::SecretStore,
     store::Store,
 };
 
@@ -78,13 +79,30 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
         };
         assert_eq!(command, "/opt/notes/.venv/bin/python");
         assert_eq!(args, ["/opt/notes/mcp_server.py"]);
-        let external_change = if client == "codex" {
+        let comment = if client == "codex" {
             "# external change\n"
         } else {
             "// external change\n"
         };
-        std::fs::write(&path, format!("{original}\n{external_change}")).unwrap();
-        assert!(manager.drift(&server, client).unwrap().drifted, "{client}");
+        std::fs::write(&path, format!("{}\n{comment}", preview.after)).unwrap();
+        let unrelated = manager.drift(&server, client).unwrap();
+        assert!(
+            !unrelated.drifted && unrelated.configured,
+            "{client}: a change elsewhere in the file is not drift: {}",
+            unrelated.diff
+        );
+        let edited = preview
+            .after
+            .replace("/opt/notes/mcp_server.py", "/opt/notes/other.py");
+        std::fs::write(&path, &edited).unwrap();
+        let drift = manager.drift(&server, client).unwrap();
+        assert!(drift.drifted, "{client}");
+        assert!(
+            drift.diff.contains("-    \"/opt/notes/mcp_server.py\"")
+                && drift.diff.contains("+    \"/opt/notes/other.py\""),
+            "{client}: {}",
+            drift.diff
+        );
         let stale = manager.preview(&server, target).unwrap();
         std::fs::write(&path, "changed after preview").unwrap();
         assert!(
@@ -318,4 +336,148 @@ fn workspace_paths_must_be_absolute() {
         profile_id: None,
     };
     assert!(paths.path_for(&target, &[]).is_err());
+}
+
+#[test]
+fn turning_a_server_off_is_not_drift_but_adding_it_back_is() {
+    let temporary = tempfile::tempdir().unwrap();
+    let manager = ConfigManager::new(
+        Store::in_memory().unwrap(),
+        PathContext::with_home(temporary.path().join("home")),
+    );
+    let server = notes();
+    let on = manager.preview(&server, cursor_target()).unwrap();
+    manager.apply(&server, &on).unwrap();
+    let mut off = server.clone();
+    off.enabled = false;
+    let removal = manager.preview(&off, cursor_target()).unwrap();
+    manager.apply(&off, &removal).unwrap();
+    let status = manager.drift(&server, "cursor").unwrap();
+    assert!(!status.drifted && !status.configured, "{}", status.diff);
+    assert!(status.managed_entry.is_none());
+
+    std::fs::write(&removal.path, &on.after).unwrap();
+    let status = manager.drift(&server, "cursor").unwrap();
+    assert!(status.drifted && status.configured);
+    assert!(status.diff.contains("+  \"command\""), "{}", status.diff);
+}
+
+#[test]
+fn codex_http_entries_are_compared_as_written() {
+    let temporary = tempfile::tempdir().unwrap();
+    let manager = ConfigManager::new(
+        Store::in_memory().unwrap(),
+        PathContext::with_home(temporary.path().join("home")),
+    );
+    let server = Server::new(
+        "docs",
+        Transport::StreamableHttp {
+            url: "https://docs.test/mcp".into(),
+            headers: BTreeMap::from([("X-Team".into(), "core".into())]),
+        },
+    );
+    let target = ClientTarget {
+        client_id: "codex".into(),
+        ..cursor_target()
+    };
+    let preview = manager.preview(&server, target).unwrap();
+    manager.apply(&server, &preview).unwrap();
+    std::fs::write(&preview.path, format!("{}\n# a comment\n", preview.after)).unwrap();
+    let status = manager.drift(&server, "codex").unwrap();
+    assert!(!status.drifted, "{}", status.diff);
+
+    std::fs::write(&preview.path, "[mcp_servers.docs\nbroken").unwrap();
+    let status = manager.drift(&server, "codex").unwrap();
+    assert!(status.drifted);
+    assert!(status.read_error.is_some() && status.diff.is_empty());
+}
+
+#[test]
+fn importing_the_external_entry_resolves_drift_and_keeps_secrets() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::in_memory().unwrap();
+    let secrets = MemorySecrets::default();
+    let manager = ConfigManager::new(
+        store.clone(),
+        PathContext::with_home(temporary.path().join("home")),
+    );
+    let mut server = notes();
+    if let Transport::Stdio { env, .. } = &mut server.transport {
+        env.insert("API_KEY".into(), "sk-live-123".into());
+        env.insert("LOG_LEVEL".into(), "info".into());
+    }
+    server.secret_fields.insert("env:API_KEY".into());
+    store.save_server(&mut server, &secrets).unwrap();
+    let preview = manager.preview(&server, cursor_target()).unwrap();
+    assert!(preview.after.contains("${API_KEY}") && !preview.after.contains("sk-live-123"));
+    manager.apply(&server, &preview).unwrap();
+
+    // Someone adds an argument and a plaintext token to the entry.
+    let mut file: serde_json::Value = serde_json::from_str(&preview.after).unwrap();
+    let entry = &mut file["mcpServers"]["notes"];
+    entry["args"]
+        .as_array_mut()
+        .unwrap()
+        .push("--verbose".into());
+    entry["env"]["GITHUB_TOKEN"] = "ghp-external".into();
+    std::fs::write(&preview.path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+    assert!(manager.drift(&server, "cursor").unwrap().drifted);
+
+    let imported = manager
+        .adopt_external(&server, &cursor_target(), &secrets)
+        .unwrap()
+        .unwrap();
+    let Transport::Stdio { args, env, .. } = &imported.transport else {
+        panic!("wrong transport")
+    };
+    assert_eq!(args, &["/opt/notes/mcp_server.py", "--verbose"]);
+    assert_eq!(
+        env["API_KEY"],
+        server.secret_reference("env:API_KEY").unwrap()
+    );
+    assert_eq!(
+        secrets.get(&env["API_KEY"]).unwrap().as_deref(),
+        Some("sk-live-123"),
+        "the stored secret survives the import"
+    );
+    assert!(env["GITHUB_TOKEN"].starts_with("secret://"));
+    let stored = store.get_server(&server.id).unwrap().unwrap();
+    assert!(
+        !serde_json::to_string(&stored)
+            .unwrap()
+            .contains("ghp-external")
+    );
+
+    let status = manager.drift(&imported, "cursor").unwrap();
+    assert!(!status.drifted, "{}", status.diff);
+}
+
+#[test]
+fn accepting_an_external_removal_clears_drift() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::in_memory().unwrap();
+    let manager = ConfigManager::new(
+        store.clone(),
+        PathContext::with_home(temporary.path().join("home")),
+    );
+    let mut server = notes();
+    store
+        .save_server(&mut server, &MemorySecrets::default())
+        .unwrap();
+    let preview = manager.preview(&server, cursor_target()).unwrap();
+    manager.apply(&server, &preview).unwrap();
+    std::fs::write(&preview.path, "{\"mcpServers\": {}}").unwrap();
+    let status = manager.drift(&server, "cursor").unwrap();
+    assert!(status.drifted && !status.configured);
+    assert!(status.diff.contains("-  \"command\""), "{}", status.diff);
+
+    let imported = manager
+        .adopt_external(&server, &cursor_target(), &MemorySecrets::default())
+        .unwrap();
+    assert!(imported.is_none());
+    assert!(
+        store.get_server(&server.id).unwrap().is_some(),
+        "the server stays in the library"
+    );
+    assert!(!manager.drift(&server, "cursor").unwrap().drifted);
 }

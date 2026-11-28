@@ -44,17 +44,51 @@ describe("Clients backups", () => {
 });
 
 describe("Clients drift", () => {
-  it("reapplies only after showing the diff", async () => {
-    const preview = { id: "p1", target: { clientId: "cursor", scope: "user" as const }, path: "/home/test/.cursor/mcp.json", before: "", after: "{}", diff: "+  \"fixture\": {}", fingerprint: "f", existed: true };
-    mocked.drift.mockResolvedValue({ clientId: "cursor", path: preview.path, drifted: true, configured: true });
-    mocked.preview.mockResolvedValue([preview]);
-    mocked.apply.mockResolvedValue([{ clientId: "cursor", path: preview.path, success: true }]);
+  const path = "/home/test/.cursor/mcp.json";
+  const drifted = {
+    clientId: "cursor", path, drifted: true, configured: true,
+    managedEntry: { command: "/opt/fixture", args: [] },
+    externalEntry: { command: "/opt/fixture", args: ["--debug"] },
+    diff: `--- written by MCP Switch\n+++ now in ${path}\n@@ -1,4 +1,6 @@\n {\n-  "args": [],\n+  "args": [\n+    "--debug"\n+  ],\n   "command": "/opt/fixture"\n }\n`,
+  };
+
+  it("shows what drifted and keeps the file's version", async () => {
+    mocked.drift.mockResolvedValueOnce(drifted).mockResolvedValueOnce(drifted).mockResolvedValue({ ...drifted, drifted: false, diff: "" });
+    mocked.importExternal.mockResolvedValue(server());
     render(<Clients servers={[server()]} onError={vi.fn()} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Reapply managed entry" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Reapply fixture to Cursor" });
-    expect(within(dialog).getByText(/"fixture": \{\}/)).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: "External drift" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/The entry for fixture in Cursor's file was edited outside MCP Switch/)).toBeTruthy();
+    const added = [...dialog.querySelectorAll(".diff-line.add")].map(line => line.textContent);
+    expect(added).toContain('+    "--debug"');
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep the file's version" }));
+    await waitFor(() => expect(mocked.importExternal).toHaveBeenCalledWith("srv-1", { clientId: "cursor", scope: "user", profileId: undefined }));
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Updated fixture in the library from Cursor's file.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "External drift" })).toBeNull());
+  });
+
+  it("restores MCP Switch's version only after showing the change", async () => {
+    const preview = { id: "p1", target: { clientId: "cursor", scope: "user" as const }, path, before: "", after: "{}", diff: "-    \"--debug\"", fingerprint: "f", existed: true };
+    mocked.drift.mockResolvedValue(drifted);
+    mocked.preview.mockResolvedValue([preview]);
+    mocked.apply.mockResolvedValue([{ clientId: "cursor", path, success: true }]);
+    render(<Clients servers={[server()]} onError={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Review changes" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore MCP Switch's version" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Restore fixture in Cursor" });
     expect(mocked.apply).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Write file" }));
-    await waitFor(() => expect(mocked.apply).toHaveBeenCalledWith("srv-1", [preview]));
+    await userEvent.click(within(confirm).getByRole("button", { name: "Write file" }));
+    await waitFor(() => expect(mocked.apply).toHaveBeenCalledWith("srv-1", [preview], true));
+  });
+
+  it("removes the entry again when the server had been turned off", async () => {
+    mocked.drift.mockResolvedValue({ ...drifted, managedEntry: undefined });
+    mocked.preview.mockResolvedValue([]);
+    render(<Clients servers={[server()]} onError={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Review changes" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/was turned off for Cursor, but it is back/)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove it again" }));
+    await waitFor(() => expect(mocked.preview).toHaveBeenCalledWith("srv-1", [{ clientId: "cursor", scope: "user", profileId: undefined }], false));
   });
 });
