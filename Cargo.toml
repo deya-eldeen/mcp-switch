@@ -21,7 +21,7 @@ clap = { version = "4", features = ["derive"] }
 directories = "6"
 hex = "0.4"
 jsonc-parser = { version = "0.34", features = ["serde"] }
-jsonschema = "0.33"
+jsonschema = "0.63"
 keyring = "3"
 libc = "0.2"
 process-wrap = { version = "10", features = ["tokio1"] }
