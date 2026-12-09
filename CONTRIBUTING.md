@@ -19,7 +19,10 @@ npm run tauri dev           # desktop app with hot reload
 cargo run -p mcp-switch -- --help
 ```
 
-The desktop app and the CLI share one database. While developing the CLI, pass `--database /tmp/switch-dev.db` to keep your real library untouched.
+The desktop app and the CLI share one database. While developing the CLI, pass
+`--database /tmp/switch-dev.db` to keep your real library untouched. That flag
+only isolates the library: `--home /tmp/mcp-switch-home` is what keeps
+`apply`/`rollback` away from your real client configuration.
 
 ## Project layout
 
