@@ -4,11 +4,12 @@ import type { AppInfo, Server } from "./types";
 import Switch from "./Switch";
 import Servers from "./Servers";
 import Clients from "./Clients";
+import Permissions from "./Permissions";
 import Gateway from "./Gateway";
 import About from "./About";
 
-type Page = "switch" | "servers" | "clients" | "gateway" | "about";
-const PAGES: Page[] = ["switch", "servers", "clients", "gateway", "about"];
+type Page = "switch" | "servers" | "clients" | "permissions" | "gateway" | "about";
+const PAGES: Page[] = ["switch", "servers", "clients", "permissions", "gateway", "about"];
 
 export default function App() {
   const queryParamPage = new URLSearchParams(window.location.search).get("page") as Page | null;
@@ -43,6 +44,7 @@ export default function App() {
       {page === "switch" && <Switch servers={servers} reload={reload} onError={setError} />}
       {page === "servers" && <Servers servers={servers} reload={reload} onError={setError} />}
       {page === "clients" && <Clients servers={servers} onError={setError} />}
+      {page === "permissions" && <Permissions onError={setError} />}
       {page === "gateway" && <Gateway servers={servers} onError={setError} />}
       {page === "about" && <About info={info} onError={setError} />}
     </main>

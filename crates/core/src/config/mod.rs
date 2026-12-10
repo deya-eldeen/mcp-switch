@@ -74,25 +74,9 @@ impl ConfigManager {
             );
         }
         let preview = &rendered;
-        let current = read_optional(&preview.path)?;
-        let backup = self.store.create_backup(
-            &preview.target.client_id,
-            &preview.path,
-            current.as_deref(),
-        )?;
-        let current_again = read_optional(&preview.path)?;
-        if fingerprint(current_again.as_deref().unwrap_or(b"")) != preview.fingerprint {
-            bail!("Configuration changed while preparing the backup. No file was written.");
-        }
-        if let Err(error) = atomic_write(&preview.path, preview.after.as_bytes()) {
-            tracing::warn!(client = %preview.target.client_id, path = %preview.path.display(), "Config write failed: {error:#}");
-            return Ok(ApplyResult {
-                client_id: preview.target.client_id.clone(),
-                path: preview.path.clone(),
-                success: false,
-                backup_id: Some(backup.id),
-                error: Some(error.to_string()),
-            });
+        let written = self.write_with_backup(preview)?;
+        if !written.success {
+            return Ok(written);
         }
         // Record the entry as it reads back from the written file, so drift
         // compares like with like (Codex's TOML uses its own key names).
@@ -113,13 +97,39 @@ impl ConfigManager {
             &fingerprint(preview.after.as_bytes()),
             &entry,
         )?;
-        tracing::info!(server = %server.name, client = %preview.target.client_id, path = %preview.path.display(), backup = %backup.id, "Applied configuration");
+        tracing::info!(server = %server.name, client = %preview.target.client_id, path = %preview.path.display(), backup = ?written.backup_id, "Applied configuration");
+        Ok(written)
+    }
+
+    /// Backs up the file and atomically writes `preview.after`, refusing if
+    /// the file no longer matches the previewed fingerprint. A failed write is
+    /// reported in the result (with the backup id), not as an error.
+    pub(crate) fn write_with_backup(&self, preview: &ConfigPreview) -> Result<ApplyResult> {
+        let current = read_optional(&preview.path)?;
+        if fingerprint(current.as_deref().unwrap_or(b"")) != preview.fingerprint {
+            bail!(
+                "Configuration changed after preview. Review the drift and generate a new preview; no file was written."
+            );
+        }
+        let backup = self.store.create_backup(
+            &preview.target.client_id,
+            &preview.path,
+            current.as_deref(),
+        )?;
+        let current_again = read_optional(&preview.path)?;
+        if fingerprint(current_again.as_deref().unwrap_or(b"")) != preview.fingerprint {
+            bail!("Configuration changed while preparing the backup. No file was written.");
+        }
+        let error = atomic_write(&preview.path, preview.after.as_bytes()).err();
+        if let Some(error) = &error {
+            tracing::warn!(client = %preview.target.client_id, path = %preview.path.display(), "Config write failed: {error:#}");
+        }
         Ok(ApplyResult {
             client_id: preview.target.client_id.clone(),
             path: preview.path.clone(),
-            success: true,
+            success: error.is_none(),
             backup_id: Some(backup.id),
-            error: None,
+            error: error.map(|error| error.to_string()),
         })
     }
 
@@ -544,7 +554,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn unified_diff(before: &str, after: &str, path: &Path) -> String {
+pub(crate) fn unified_diff(before: &str, after: &str, path: &Path) -> String {
     let diff = TextDiff::from_lines(before, after);
     let mut output = format!("--- a/{}\n+++ b/{}\n", path.display(), path.display());
     for hunk in diff.unified_diff().context_radius(3).iter_hunks() {

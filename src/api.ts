@@ -5,6 +5,7 @@ import type {
   AvailableUpdate,
   Backup,
   ClientInfo,
+  ClientPermissions,
   ClientTarget,
   ConfigPreview,
   ConnectionReport,
@@ -14,6 +15,7 @@ import type {
   GatewayClient,
   GatewayStatus,
   MatrixStatus,
+  PermissionChange,
   ProposedCall,
   RegistryEntry,
   Server,
@@ -280,6 +282,35 @@ const mockReport: ConnectionReport = {
   stderr: [],
 };
 
+const choice = (value: string, label: string, description = "") => ({ value, label, description });
+const mockPermissions: ClientPermissions[] = [
+  {
+    target: { clientId: "claude-code", scope: "user" },
+    name: "Claude Code", path: "~/.claude/settings.json", exists: true, format: "json", yolo: false, notes: [],
+    fields: [
+      { id: "defaultMode", label: "Default mode", description: "The permission mode new sessions start in.", key: "permissions.defaultMode", kind: "choice", value: "acceptEdits", yolo: "bypassPermissions",
+        options: [choice("default", "Ask"), choice("acceptEdits", "Accept edits"), choice("plan", "Plan"), choice("auto", "Auto"), choice("dontAsk", "Don't ask"), choice("bypassPermissions", "Bypass permissions")] },
+      { id: "allow", label: "Allow", description: "Run without asking, e.g. Bash(npm run test *), mcp__github__*.", key: "permissions.allow", kind: "list", value: ["Bash(npm run test *)"] },
+      { id: "ask", label: "Ask", description: "Always ask first.", key: "permissions.ask", kind: "list", value: null },
+      { id: "deny", label: "Deny", description: "Never run.", key: "permissions.deny", kind: "list", value: ["Read(./.env)"] },
+    ],
+  },
+  {
+    target: { clientId: "codex", scope: "user" },
+    name: "Codex", path: "~/.codex/config.toml", exists: true, format: "toml", yolo: true,
+    notes: ["YOLO mode matches codex --yolo."],
+    fields: [
+      { id: "approvalPolicy", label: "Approval policy", description: "When Codex stops to ask.", key: "approval_policy", kind: "choice", value: "never", yolo: "never", options: [choice("on-request", "On request"), choice("never", "Never")] },
+      { id: "sandboxMode", label: "Sandbox", description: "What commands can read and write.", key: "sandbox_mode", kind: "choice", value: "danger-full-access", yolo: "danger-full-access", options: [choice("read-only", "Read only"), choice("workspace-write", "Workspace write"), choice("danger-full-access", "Full access")] },
+    ],
+  },
+  {
+    target: { clientId: "vscode", scope: "user" },
+    name: "VS Code", path: "~/Library/Application Support/Code/User/settings.json", exists: true, format: "jsonc", yolo: false, notes: [],
+    fields: [{ id: "globalAutoApprove", label: "Auto-approve all tools", description: "Agents run every tool without confirmation.", key: "chat.tools.global.autoApprove", kind: "toggle", value: null, yolo: true }],
+  },
+];
+
 export const api = {
   listServers: async (query?: string) => {
     if (isTauri) return invoke<Server[]>("list_servers", { query });
@@ -347,6 +378,31 @@ export const api = {
       },
       isError: false,
     };
+  },
+  listPermissions: async (workspace?: string) => {
+    if (isTauri) return invoke<ClientPermissions[]>("list_permissions", { workspace });
+    return workspace ? [] : (JSON.parse(JSON.stringify(mockPermissions)) as ClientPermissions[]);
+  },
+  previewPermissions: async (change: PermissionChange) => {
+    if (isTauri) return invoke<ConfigPreview>("preview_permissions", { change });
+    const client = mockPermissions.find((item) => item.target.clientId === change.target.clientId);
+    const lines = Object.entries(change.values).map(([id, value]) => {
+      const field = client?.fields.find((item) => item.id === id);
+      return `-  ${field?.key}: ${JSON.stringify(field?.value ?? null)}\n+  ${field?.key}: ${JSON.stringify(value)}`;
+    });
+    const path = client?.path ?? "";
+    return {
+      id: crypto.randomUUID(), target: change.target, path, before: "", after: "",
+      diff: `--- a/${path}\n+++ b/${path}\n@@ mock @@\n${lines.join("\n")}\n`,
+      fingerprint: "sha256-mock-hash", existed: true,
+    } satisfies ConfigPreview;
+  },
+  applyPermissions: async (change: PermissionChange, preview: ConfigPreview) => {
+    if (isTauri) return invoke<ApplyResult>("apply_permissions", { change, preview });
+    const client = mockPermissions.find((item) => item.target.clientId === change.target.clientId);
+    for (const field of client?.fields ?? []) if (field.id in change.values) field.value = change.values[field.id];
+    if (client) client.yolo = client.fields.some((field) => field.yolo !== undefined) && client.fields.every((field) => field.yolo === undefined || JSON.stringify(field.yolo) === JSON.stringify(field.value));
+    return { clientId: change.target.clientId, path: preview.path, success: true, backupId: "mock-backup" } satisfies ApplyResult;
   },
   backups: async () => {
     if (isTauri) return invoke<Backup[]>("list_backups");

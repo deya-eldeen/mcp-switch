@@ -258,6 +258,58 @@ impl PathContext {
         }
     }
 
+    /// The file holding a client's permission (approval) settings. For some
+    /// clients this is not the file their MCP servers live in.
+    pub fn permissions_path(&self, target: &ClientTarget) -> Result<PathBuf> {
+        match (target.client_id.as_str(), target.scope) {
+            ("codex", Scope::User) => Ok(self.codex_path()),
+            ("claude-code", Scope::User) => Ok(self
+                .overrides
+                .get("CLAUDE_CONFIG_DIR")
+                .cloned()
+                .unwrap_or_else(|| self.home.join(".claude"))
+                .join("settings.json")),
+            ("claude-code", Scope::Workspace) => {
+                Ok(workspace(target)?.join(".claude/settings.local.json"))
+            }
+            ("copilot", Scope::User) => Ok(self
+                .overrides
+                .get("COPILOT_HOME")
+                .cloned()
+                .unwrap_or_else(|| self.home.join(".copilot"))
+                .join("settings.json")),
+            ("cursor", Scope::User) => Ok(self.home.join(".cursor/cli-config.json")),
+            ("cursor", Scope::Workspace) => Ok(workspace(target)?.join(".cursor/cli.json")),
+            ("vscode", Scope::User) => Ok(self
+                .vscode_user_path(target.profile_id.as_deref())
+                .with_file_name("settings.json")),
+            (id, Scope::User) => anyhow::bail!("Permission settings are not available for {id}"),
+            (id, Scope::Workspace) => {
+                anyhow::bail!("Permission settings for {id} cannot be set per workspace")
+            }
+        }
+    }
+
+    /// VS Code profile ids found on disk.
+    pub fn vscode_profiles(&self) -> Result<Vec<String>> {
+        let profiles = self
+            .vscode_user_path(None)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("profiles");
+        let mut ids = vec![];
+        if profiles.is_dir() {
+            for entry in std::fs::read_dir(profiles)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    ids.push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
     pub fn format_for(&self, client_id: &str, custom: &[CustomAdapter]) -> Result<ConfigFormat> {
         Ok(match client_id {
             "codex" => ConfigFormat::Toml,

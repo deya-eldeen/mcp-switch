@@ -14,6 +14,7 @@ use mcp_switch_core::{
     model::*,
     ollama::{OllamaClient, ProposedCall},
     paths::PathContext,
+    permissions::{ClientPermissions, PermissionChange},
     registry::{OFFICIAL_REGISTRY, RegistryClient, RegistryEntry},
     tester::{self, McpClient},
 };
@@ -153,6 +154,33 @@ fn apply_changes(
         Ok(manager(&state).apply_many(&server, &previews))
     })();
     error(result)
+}
+
+/// Each supported client's permission (approval) settings: user-level, or
+/// with `workspace`, the per-project ones.
+#[tauri::command]
+fn list_permissions(
+    state: State<'_, AppState>,
+    workspace: Option<String>,
+) -> CommandResult<Vec<ClientPermissions>> {
+    error(manager(&state).permissions(workspace.as_deref().map(Path::new)))
+}
+
+#[tauri::command]
+fn preview_permissions(
+    state: State<'_, AppState>,
+    change: PermissionChange,
+) -> CommandResult<ConfigPreview> {
+    error(manager(&state).preview_permissions(&change))
+}
+
+#[tauri::command]
+fn apply_permissions(
+    state: State<'_, AppState>,
+    change: PermissionChange,
+    preview: ConfigPreview,
+) -> CommandResult<ApplyResult> {
+    error(manager(&state).apply_permissions(&change, &preview))
 }
 
 #[tauri::command]
@@ -733,6 +761,9 @@ pub fn run() {
             list_clients,
             preview_changes,
             apply_changes,
+            list_permissions,
+            preview_permissions,
+            apply_permissions,
             list_backups,
             delete_backup,
             rollback,
