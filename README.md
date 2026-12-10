@@ -119,6 +119,8 @@ npm run tauri dev           # desktop app
 cargo run -p mcp-switch -- --help
 ```
 
+Or use the scripts in the repository root: `./run.sh` (desktop app), `./run.sh web` (browser, mock data), `./run.sh cli ARGS`, and `./build.sh` (release app bundle and CLI; `./build.sh check` runs the CI checks first).
+
 Checks (CI runs the same on macOS, Windows and Linux):
 
 ```bash
