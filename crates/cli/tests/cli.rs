@@ -268,3 +268,54 @@ fn imports_from_stdin_and_reports_bad_input() {
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("Unrecognized format"));
 }
+
+#[test]
+fn permissions_preview_then_yolo_on_and_off() {
+    let sandbox = Sandbox::new();
+    let settings = sandbox.home().join(".claude").join("settings.json");
+    let listed = sandbox.json(&["permissions"]);
+    let claude = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|client| client["target"]["clientId"] == "claude-code")
+        .unwrap();
+    assert_eq!(claude["yolo"], false);
+
+    let preview = sandbox.ok(&["permissions", "set", "claude-code", "--yolo"]);
+    assert!(preview.contains("bypassPermissions"));
+    assert!(!settings.exists(), "a preview never writes");
+
+    sandbox.ok(&["permissions", "set", "claude-code", "--yolo", "--yes"]);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(written["permissions"]["defaultMode"], "bypassPermissions");
+
+    sandbox.ok(&[
+        "permissions",
+        "set",
+        "claude-code",
+        "--no-yolo",
+        "--set",
+        r#"deny=["Read(./.env)"]"#,
+        "--yes",
+    ]);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({"permissions": {"deny": ["Read(./.env)"]}})
+    );
+
+    let bad = sandbox.run(&[
+        "permissions",
+        "set",
+        "codex",
+        "--set",
+        "approvalPolicy=sometimes",
+    ]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("not a valid"));
+    let none = sandbox.run(&["permissions", "set", "lm-studio", "--yolo"]);
+    assert!(!none.status.success());
+}

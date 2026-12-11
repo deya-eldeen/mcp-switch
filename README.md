@@ -40,6 +40,7 @@ Provide clients with a single stable loopback URL (`http://127.0.0.1:8787/mcp/{c
 - Stdio and Streamable HTTP servers, structured/raw editors, official or compatible registry drafts
 - **Import from any config:** paste or choose a file and the format is detected automatically: `mcpServers` (Claude, Cursor, Copilot, Antigravity, LM Studio), VS Code `mcp.json`/`settings.json`, Zed, Codex TOML, MCP registry `server.json`, or a single entry. Secret-looking values go to the OS credential store
 - Codex, Claude Code/Desktop, Antigravity, Copilot, VS Code profiles, Cursor, LM Studio, and custom adapters
+- **Permissions & YOLO mode**: set each client's approval mode and allow/deny rules (Claude Code, Codex, Copilot CLI, Cursor CLI, VS Code), or switch YOLO mode on and off, with the same diff preview and backups
 - Comment-preserving JSONC/TOML edits, per-client diffs, external-change checks, atomic writes, backups, drift, and rollback
 - Official `rmcp` initialization, tool listing/calling, redacted stderr, timeout cleanup, and schema-driven inspector
 - Axum + `rmcp` loopback gateway with per-client bearer tokens, namespaced tools, list/call allowlists, and automatic upstream restarts
@@ -117,6 +118,8 @@ npm ci
 npm run tauri dev           # desktop app
 cargo run -p mcp-switch -- --help
 ```
+
+Or use the scripts in the repository root: `./run.sh` (desktop app), `./run.sh web` (browser, mock data), `./run.sh cli ARGS`, and `./build.sh` (release app bundle and CLI; `./build.sh check` runs the CI checks first).
 
 Checks (CI runs the same on macOS, Windows and Linux):
 

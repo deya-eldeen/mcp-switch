@@ -8,6 +8,7 @@ use mcp_switch_core::{
     import::parse_import,
     model::{ClientTarget, Scope, Server, Transport},
     paths::PathContext,
+    permissions::{PermissionChange, PermissionKind},
     store::{DEFAULT_BACKUPS_PER_FILE, Store},
     tester,
 };
@@ -78,12 +79,48 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Show or change each client's permission (approval) settings, including YOLO mode
+    Permissions {
+        #[command(subcommand)]
+        action: Option<PermissionAction>,
+    },
     /// Restore a config file from a backup (the newest one if no ID is given)
     Rollback { backup_id: Option<String> },
     /// List, delete or prune config backups
     Backups {
         #[command(subcommand)]
         action: Option<BackupAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PermissionAction {
+    /// Show the current settings (user-level, or per project with --workspace)
+    List {
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Preview, or with --yes write, new settings for one client
+    Set {
+        /// claude-code, codex, copilot, cursor or vscode
+        client: String,
+        /// Turn YOLO mode on: skip the client's approval prompts
+        #[arg(long, conflicts_with = "no_yolo")]
+        yolo: bool,
+        /// Turn YOLO mode off: return those settings to the client's default
+        #[arg(long)]
+        no_yolo: bool,
+        /// FIELD=VALUE, e.g. defaultMode=acceptEdits or 'allow=["Bash(ls *)"]'. An empty VALUE resets the setting
+        #[arg(long = "set", value_name = "FIELD=VALUE")]
+        values: Vec<String>,
+        /// Per-project settings for this workspace
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        /// VS Code profile id
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -340,6 +377,124 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Command::Permissions { action } => match action
+            .unwrap_or(PermissionAction::List { workspace: None })
+        {
+            PermissionAction::List { workspace } => {
+                let all = manager.permissions(workspace.as_deref())?;
+                output(cli.json, &all, || {
+                    for client in &all {
+                        let id = client.target.profile_id.as_ref().map_or_else(
+                            || client.target.client_id.clone(),
+                            |profile| format!("{} --profile {profile}", client.target.client_id),
+                        );
+                        println!(
+                            "\n{} ({id}){}\n  {}",
+                            client.name,
+                            if client.yolo { "  YOLO" } else { "" },
+                            client.path.display()
+                        );
+                        if let Some(error) = &client.read_error {
+                            println!("  unreadable: {error}");
+                        }
+                        for field in &client.fields {
+                            let value = if field.value.is_null() {
+                                "(client default)".to_owned()
+                            } else {
+                                field.value.to_string()
+                            };
+                            println!("  {:<24} {value}", field.id);
+                        }
+                    }
+                });
+            }
+            PermissionAction::Set {
+                client,
+                yolo,
+                no_yolo,
+                values,
+                workspace,
+                profile,
+                yes,
+            } => {
+                let target = ClientTarget {
+                    client_id: client,
+                    scope: if workspace.is_some() {
+                        Scope::Workspace
+                    } else {
+                        Scope::User
+                    },
+                    workspace,
+                    profile_id: profile,
+                };
+                let current = manager.client_permissions(&target)?;
+                let mut change = PermissionChange {
+                    target,
+                    values: BTreeMap::new(),
+                };
+                if yolo || no_yolo {
+                    let yolo_values = current.yolo_values(yolo);
+                    if yolo_values.is_empty() {
+                        anyhow::bail!("{} has no YOLO mode here", current.name);
+                    }
+                    change.values.extend(yolo_values);
+                }
+                for assignment in values {
+                    let (id, raw) = assignment
+                        .split_once('=')
+                        .with_context(|| format!("Expected FIELD=VALUE, got '{assignment}'"))?;
+                    let field = current
+                        .fields
+                        .iter()
+                        .find(|field| field.id == id)
+                        .with_context(|| {
+                            let ids: Vec<_> = current
+                                .fields
+                                .iter()
+                                .map(|field| field.id.as_str())
+                                .collect();
+                            format!(
+                                "{} has no setting '{id}'; use one of: {}",
+                                current.name,
+                                ids.join(", ")
+                            )
+                        })?;
+                    let value = if raw.is_empty() {
+                        serde_json::Value::Null
+                    } else if matches!(field.kind, PermissionKind::Choice { .. }) {
+                        raw.into()
+                    } else {
+                        serde_json::from_str(raw).with_context(|| {
+                            format!("'{id}' takes JSON, e.g. true or [\"rule\"]")
+                        })?
+                    };
+                    change.values.insert(id.to_owned(), value);
+                }
+                if change.values.is_empty() {
+                    anyhow::bail!("Nothing to change: pass --yolo, --no-yolo or --set FIELD=VALUE");
+                }
+                let preview = manager.preview_permissions(&change)?;
+                if !yes {
+                    output(cli.json, &preview, || {
+                        println!("{}\n{}", preview.path.display(), preview.diff);
+                        println!("\nPreview only. Re-run with --yes to write it.");
+                    });
+                } else {
+                    let result = manager.apply_permissions(&change, &preview)?;
+                    output(cli.json, &result, || match &result.error {
+                        None => println!(
+                            "Updated {} (backup {})",
+                            result.path.display(),
+                            result.backup_id.as_deref().unwrap_or("-")
+                        ),
+                        Some(error) => eprintln!("FAILED: {error}"),
+                    });
+                    if !result.success {
+                        std::process::exit(2);
+                    }
+                }
+            }
+        },
         Command::Rollback { backup_id } => {
             let id = match backup_id {
                 Some(id) => id,

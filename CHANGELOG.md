@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- A **Permissions** page (and `mcp-switch permissions`) for each client's own approval settings: Claude Code's permission mode and allow/ask/deny rules, Codex's approval policy and sandbox, the Copilot CLI permission mode, the Cursor CLI approval mode and rules, and VS Code's tool auto-approval. A **YOLO** switch turns a client's approval prompts off (for example Claude Code `bypassPermissions`, or Codex `never` with full access) and back to the default. Every change is previewed as a diff and backed up first, and turning YOLO on asks for an explicit confirmation.
 - Import servers from pasted text or a file (**Servers → Import config**, or `mcp-switch import <file>`). The format is detected automatically: `mcpServers` configs (Claude Desktop/Code including per-project servers, Cursor, Copilot, Antigravity, LM Studio), VS Code `mcp.json` and `settings.json`, Zed, Codex `config.toml`, MCP registry `server.json`, MCP Switch servers, name→entry maps and single entries. A review step lets you rename, skip or replace same-named servers and choose which values go to the OS credential store.
 - The gateway restarts upstream servers that crash or stop responding, with exponential backoff, and reports restarts in its logs.
 - Database schema versioning with automatic migrations. The database is backed up before each upgrade, and newer databases are refused instead of being damaged.

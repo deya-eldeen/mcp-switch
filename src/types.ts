@@ -77,3 +77,23 @@ export function emptyServer(): Server {
     transport: { type: "stdio", command: "", args: [], env: {} }, createdAt: now, updatedAt: now,
   };
 }
+
+export interface PermissionOption { value: string; label: string; description: string }
+/** One permission setting in a client's file. `value` is `null` when unset (the client's default applies). */
+export type PermissionField = {
+  id: string; label: string; description: string; key: string;
+  value: unknown;
+  /** The value YOLO mode sets, for the fields YOLO mode changes. */
+  yolo?: unknown;
+} & ({ kind: "choice"; options: PermissionOption[] } | { kind: "toggle" } | { kind: "list" });
+export interface ClientPermissions {
+  target: ClientTarget; name: string; path: string; exists: boolean;
+  format: "json" | "jsonc" | "toml";
+  fields: PermissionField[];
+  /** Every field YOLO mode changes has its YOLO value. */
+  yolo: boolean;
+  notes: string[];
+  readError?: string;
+}
+/** New values by field id; `null` removes the setting. */
+export interface PermissionChange { target: ClientTarget; values: Record<string, unknown> }

@@ -4,6 +4,7 @@ pub mod import;
 pub mod model;
 pub mod ollama;
 pub mod paths;
+pub mod permissions;
 pub mod registry;
 pub mod secrets;
 pub mod store;
