@@ -290,10 +290,18 @@ impl ConfigManager {
         custom: &[CustomAdapter],
     ) -> Result<String> {
         let format = self.paths.format_for(&target.client_id, custom)?;
-        let value = server
+        let mut value = server
             .enabled
             .then(|| managed_entry(server, &target.client_id, custom))
             .transpose()?;
+        // Rovo enables server instructions by default. Keep an existing opt-out on updates.
+        if target.client_id == "rovo-cli"
+            && let Some(entry) = value.as_mut()
+            && let Some(existing) = self.entry_in(before, server, &target.client_id, custom)?
+            && let Some(setting) = existing["enable_instructions"].as_bool()
+        {
+            entry["enable_instructions"] = setting.into();
+        }
         match format {
             ConfigFormat::Toml => render_toml(server, before, value),
             ConfigFormat::Json | ConfigFormat::Jsonc => json_patch::patch_server(
@@ -311,7 +319,11 @@ fn managed_entry(
     client_id: &str,
     custom: &[CustomAdapter],
 ) -> Result<serde_json::Value> {
-    let explicit_type = matches!(client_id, "claude-code" | "copilot" | "vscode");
+    let transport_key = match client_id {
+        "claude-code" | "copilot" | "vscode" => Some("type"),
+        "rovo-cli" => Some("transport"),
+        _ => None,
+    };
     let antigravity = client_id == "antigravity";
     let custom_adapter = custom.iter().find(|adapter| adapter.id == client_id);
     let entry = match &server.transport {
@@ -325,8 +337,8 @@ fn managed_entry(
                 "command": command,
                 "args": args,
             });
-            if explicit_type {
-                entry["type"] = "stdio".into();
+            if let Some(key) = transport_key {
+                entry[key] = "stdio".into();
             }
             if let Some(cwd) = cwd {
                 entry["cwd"] = serde_json::to_value(cwd)?;
@@ -345,8 +357,8 @@ fn managed_entry(
                 "url"
             };
             let mut entry = serde_json::json!({ url_key: url });
-            if explicit_type {
-                entry["type"] = "http".into();
+            if let Some(key) = transport_key {
+                entry[key] = "http".into();
             }
             if !headers.is_empty() {
                 entry["headers"] = serde_json::to_value(external_values(headers))?;

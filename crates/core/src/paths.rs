@@ -17,6 +17,7 @@ pub const BUILTIN_CLIENTS: &[&str] = &[
     "copilot",
     "cursor",
     "lm-studio",
+    "rovo-cli",
     "vscode",
 ];
 
@@ -146,6 +147,15 @@ impl PathContext {
                 Scope::User,
             ),
             self.info(
+                "rovo-cli",
+                "Rovo CLI",
+                self.home.join(".rovo/mcp.json"),
+                ConfigFormat::Json,
+                false,
+                false,
+                Scope::User,
+            ),
+            self.info(
                 "vscode",
                 "VS Code",
                 self.vscode_user_path(None),
@@ -247,6 +257,7 @@ impl PathContext {
             ("cursor", Scope::User) => Ok(self.home.join(".cursor/mcp.json")),
             ("cursor", Scope::Workspace) => Ok(workspace(target)?.join(".cursor/mcp.json")),
             ("lm-studio", Scope::User) => Ok(self.home.join(".lmstudio/mcp.json")),
+            ("rovo-cli", Scope::User) => Ok(self.home.join(".rovo/mcp.json")),
             ("vscode", Scope::User) => Ok(self.vscode_user_path(target.profile_id.as_deref())),
             ("vscode", Scope::Workspace) => Ok(workspace(target)?.join(".vscode/mcp.json")),
             (id, Scope::User) => custom
@@ -315,7 +326,7 @@ impl PathContext {
             "codex" => ConfigFormat::Toml,
             "vscode" => ConfigFormat::Jsonc,
             "claude-code" | "claude-desktop" | "antigravity" | "copilot" | "cursor"
-            | "lm-studio" => ConfigFormat::Json,
+            | "lm-studio" | "rovo-cli" => ConfigFormat::Json,
             id => {
                 custom
                     .iter()

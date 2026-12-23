@@ -12,6 +12,7 @@ Verified against vendor documentation on 2026-11-23. User scope is always the de
 | VS Code | `Code/User/mcp.json` or `Code/User/profiles/<id>/mcp.json` under the OS application-data directory | `.vscode/mcp.json` | Editor-managed `servers`, JSONC preserved |
 | Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` | `mcpServers` |
 | LM Studio | `~/.lmstudio/mcp.json` | Not offered | Independent `mcpServers` config |
+| Rovo CLI | `~/.rovo/mcp.json` | Not offered | `mcpServers`, explicit `transport` (`stdio` or `http`) |
 
 Copilot native configuration and VS Code editor-managed configuration are separate adapters. VS Code's `servers` files are not written to Copilot's global file.
 
@@ -23,6 +24,7 @@ Sources:
 - [Codex MCP](https://developers.openai.com/codex/mcp/)
 - [Antigravity MCP](https://antigravity.google/docs/mcp/)
 - [LM Studio MCP](https://lmstudio.ai/docs/app/mcp)
+- [Rovo CLI – MCP servers](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta)
 - [Cursor MCP](https://cursor.com/docs/context/mcp)
 - [Claude Desktop local servers](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers)
 
