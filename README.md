@@ -21,7 +21,7 @@ Add local stdio executables or remote Streamable HTTP servers. Test connections 
 | ![Servers View](docs/screenshots/servers.png) | ![Tool Inspector](docs/screenshots/tool-inspector.png) |
 
 ### 3. Multi-Client Preview, Diffs & Drift Detection
-Configure Codex, Claude Code, Claude Desktop, Antigravity, GitHub Copilot, VS Code (with profile support), Cursor, and LM Studio. Review per-client diffs that preserve comments and unrelated settings before applying changes.
+Configure Codex, Claude Code, Claude Desktop, Antigravity, GitHub Copilot, VS Code (with profile support), Cursor, LM Studio, and Rovo CLI. Review per-client diffs that preserve comments and unrelated settings before applying changes.
 
 | Per-Client Preview & Diff | Client Destinations & Backups |
 |---|---|
@@ -39,7 +39,7 @@ Provide clients with a single stable loopback URL (`http://127.0.0.1:8787/mcp/{c
 - **Interactive Switch Matrix**: Matrix grid with servers as rows and AI providers as columns for single-click toggling
 - Stdio and Streamable HTTP servers, structured/raw editors, official or compatible registry drafts
 - **Import from any config:** paste or choose a file and the format is detected automatically: `mcpServers` (Claude, Cursor, Copilot, Antigravity, LM Studio), VS Code `mcp.json`/`settings.json`, Zed, Codex TOML, MCP registry `server.json`, or a single entry. Secret-looking values go to the OS credential store
-- Codex, Claude Code/Desktop, Antigravity, Copilot, VS Code profiles, Cursor, LM Studio, and custom adapters
+- Codex, Claude Code/Desktop, Antigravity, Copilot, VS Code profiles, Cursor, LM Studio, Rovo CLI, and custom adapters
 - **Permissions & YOLO mode**: set each client's approval mode and allow/deny rules (Claude Code, Codex, Copilot CLI, Cursor CLI, VS Code), or switch YOLO mode on and off, with the same diff preview and backups
 - Comment-preserving JSONC/TOML edits, per-client diffs, external-change checks, atomic writes, backups, drift, and rollback
 - Official `rmcp` initialization, tool listing/calling, redacted stderr, timeout cleanup, and schema-driven inspector
@@ -59,6 +59,7 @@ Provide clients with a single stable loopback URL (`http://127.0.0.1:8787/mcp/{c
 | VS Code (incl. profiles) | `Code/User/mcp.json` in the OS app-data folder | `.vscode/mcp.json` |
 | Cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
 | LM Studio | `~/.lmstudio/mcp.json` | — |
+| Rovo CLI | `~/.rovo/mcp.json` | — |
 
 Environment overrides, per-OS paths and vendor sources are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Any other JSON, JSONC or TOML file can be targeted with a custom adapter.
 

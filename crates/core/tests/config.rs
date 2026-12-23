@@ -31,6 +31,7 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
         "copilot",
         "cursor",
         "lm-studio",
+        "rovo-cli",
         "vscode",
     ] {
         let temporary = tempfile::tempdir().unwrap();
@@ -112,6 +113,65 @@ fn every_builtin_adapter_applies_and_rolls_back_fixture_files() {
         store.rollback(&result.backup_id.unwrap()).unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), original, "{client}");
     }
+}
+
+#[test]
+fn rovo_cli_uses_user_scope_and_explicit_transports() {
+    let home = tempfile::tempdir().unwrap();
+    let manager = ConfigManager::new(
+        Store::in_memory().unwrap(),
+        PathContext::with_home(home.path().into()),
+    );
+    let target = ClientTarget {
+        client_id: "rovo-cli".into(),
+        scope: Scope::User,
+        workspace: None,
+        profile_id: None,
+    };
+    let path = home.path().join(".rovo/mcp.json");
+    let clients = manager.paths.clients(None).unwrap();
+    let client = clients.iter().find(|c| c.id == target.client_id).unwrap();
+    assert_eq!(client.path, path);
+    assert!(!client.supports_workspace);
+    assert_eq!(manager.paths.path_for(&target, &[]).unwrap(), path);
+    let workspace = ClientTarget {
+        scope: Scope::Workspace,
+        workspace: Some(home.path().into()),
+        ..target.clone()
+    };
+    assert!(manager.paths.path_for(&workspace, &[]).is_err());
+
+    let preview = manager.preview(&notes(), target.clone()).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&preview.after).unwrap();
+    assert_eq!(
+        config["mcpServers"]["notes"],
+        serde_json::json!({
+            "transport": "stdio",
+            "command": "/opt/notes/.venv/bin/python",
+            "args": ["/opt/notes/mcp_server.py"]
+        })
+    );
+
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"mcpServers":{"notes":{"transport":"stdio","command":"old","enable_instructions":false}}}"#).unwrap();
+    let remote = Server::new(
+        "notes",
+        Transport::StreamableHttp {
+            url: "https://example.test/mcp".into(),
+            headers: BTreeMap::from([("Accept".into(), "application/json".into())]),
+        },
+    );
+    let preview = manager.preview(&remote, target).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&preview.after).unwrap();
+    assert_eq!(
+        config["mcpServers"]["notes"],
+        serde_json::json!({
+            "transport": "http",
+            "url": "https://example.test/mcp",
+            "headers": {"Accept": "application/json"},
+            "enable_instructions": false
+        })
+    );
 }
 
 #[test]

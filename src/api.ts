@@ -159,6 +159,16 @@ const mockClients: ClientInfo[] = [
     supportsComments: false,
     scope: "user",
   },
+  {
+    id: "rovo-cli",
+    name: "Rovo CLI",
+    detected: false,
+    path: "~/.rovo/mcp.json",
+    format: "json",
+    supportsWorkspace: false,
+    supportsComments: false,
+    scope: "user",
+  },
 ];
 
 const mockMatrix: MatrixStatus = {
@@ -172,6 +182,7 @@ const mockMatrix: MatrixStatus = {
       antigravity: true,
       copilot: false,
       "lm-studio": false,
+      "rovo-cli": false,
     },
     "context-hub-id": {
       cursor: true,
@@ -182,6 +193,7 @@ const mockMatrix: MatrixStatus = {
       antigravity: true,
       copilot: true,
       "lm-studio": false,
+      "rovo-cli": false,
     },
     "sqlite-explorer-id": {
       cursor: false,
@@ -192,6 +204,7 @@ const mockMatrix: MatrixStatus = {
       antigravity: false,
       copilot: false,
       "lm-studio": false,
+      "rovo-cli": false,
     },
   },
   drift: {
@@ -204,6 +217,7 @@ const mockMatrix: MatrixStatus = {
       antigravity: false,
       copilot: false,
       "lm-studio": false,
+      "rovo-cli": false,
     },
     "context-hub-id": {
       cursor: false,
@@ -214,6 +228,7 @@ const mockMatrix: MatrixStatus = {
       antigravity: false,
       copilot: false,
       "lm-studio": false,
+      "rovo-cli": false,
     },
     "sqlite-explorer-id": {
       cursor: false,
@@ -224,6 +239,7 @@ const mockMatrix: MatrixStatus = {
       antigravity: false,
       copilot: false,
       "lm-studio": false,
+      "rovo-cli": false,
     },
   },
 };
